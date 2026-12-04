@@ -1,15 +1,15 @@
 import { createDemo } from './demo.ts'
 import { defaultSettings, demoPricing } from './model.ts'
-import type { Pricing, Sample, Settings, Tracker, Trip } from './model.ts'
+import type { Pricing, Sample, Settings, Signals, Tracker, Trip } from './model.ts'
 import { openStorage } from './storage.ts'
 import type { LocalStorage } from './storage.ts'
-import { connectLive, readCachedGear, statusText } from './telemetry.ts'
+import { connectLive, readCachedGear } from './telemetry.ts'
 import type { StreamStatus, VehicleState } from './telemetry.ts'
 import {
   emptyTracker, endUnobserved, interrupt, recordSample, resetTrip, restoreContinuity, TELEMETRY_STALE_MS,
 } from './trips.ts'
 
-interface ViewState {
+export interface ViewState {
   ready: boolean
   busy: boolean
   settings: Settings
@@ -22,7 +22,9 @@ interface ViewState {
   storageError: string
   transport: StreamStatus | 'idle'
   vehicleState?: VehicleState
-  lastReceipt?: number
+  lastLiveReadingAt?: number
+  lastSeenLiveAt?: number
+  liveFields: Partial<Record<keyof Signals, 'received' | 'invalid'>>
   now: number
 }
 
@@ -30,7 +32,7 @@ export class MeterController {
   private state: ViewState = {
     ready: false, busy: false, settings: defaultSettings, tracker: emptyTracker(), trips: [],
     hasToken: false, remembersToken: false, online: navigator.onLine, tabLocked: false,
-    storageError: '', transport: 'idle', now: Date.now(),
+    storageError: '', transport: 'idle', liveFields: {}, now: Date.now(),
   }
   private listeners = new Set<() => void>()
   private storage?: LocalStorage
@@ -54,8 +56,8 @@ export class MeterController {
     setInterval(() => {
       const now = Date.now()
       if (this.state.settings.mode === 'live' && this.state.tracker.active &&
-          !this.state.tracker.active.awaitingGear && this.state.lastReceipt &&
-          now - this.state.lastReceipt > TELEMETRY_STALE_MS) this.updateTracker(interrupt(this.state.tracker))
+          !this.state.tracker.active.awaitingGear && this.state.lastLiveReadingAt &&
+          now - this.state.lastLiveReadingAt > TELEMETRY_STALE_MS) this.updateTracker(interrupt(this.state.tracker))
       this.change({ now })
     }, 1000)
     void this.initialize()
@@ -123,10 +125,24 @@ export class MeterController {
     const { settings, tracker, tabLocked } = this.state
     if (tabLocked || settings.mode === 'setup') return
     const next = recordSample(tracker, sample, settings.mode, this.key, this.pricing())
-    if (next !== tracker) {
-      this.change({ lastReceipt: Date.now(), now: Date.now() })
-      this.updateTracker(next)
+    if (next === tracker) return
+    if (settings.mode === 'live') {
+      const liveFields = { ...this.state.liveFields }
+      let sawReading = false
+      for (const field of Object.keys(sample.fields) as (keyof Signals)[]) {
+        if (next.readings[field]?.at !== sample.at || tracker.readings[field]?.at === sample.at) continue
+        const valid = sample.fields[field] != null
+        liveFields[field] = valid ? 'received' : 'invalid'
+        sawReading ||= valid
+      }
+      this.change({
+        liveFields, now: Date.now(),
+        ...(sawReading ? { lastLiveReadingAt: sample.at, lastSeenLiveAt: sample.at, vehicleState: 'online' as const } : {}),
+      })
+    } else {
+      this.change({ now: Date.now() })
     }
+    this.updateTracker(next)
   }
 
   private closeStream() {
@@ -138,7 +154,7 @@ export class MeterController {
     this.closeStream()
     if (this.state.settings.mode === 'live' && this.key) {
       this.updateTracker(interrupt(this.state.tracker))
-      this.change({ transport: 'idle', lastReceipt: undefined, vehicleState: undefined })
+      this.change({ transport: 'idle', lastLiveReadingAt: undefined, liveFields: {}, vehicleState: undefined })
     }
   }
 
@@ -171,15 +187,16 @@ export class MeterController {
       if (session.signal.aborted) return
       if (transport !== 'connecting' && transport !== 'connected') {
         this.updateTracker(interrupt(this.state.tracker))
-        this.change({ vehicleState: undefined, lastReceipt: undefined })
+        this.change({ vehicleState: undefined, lastLiveReadingAt: undefined, liveFields: {} })
       }
       this.change({ transport })
     }, event => {
       if ('sample' in event) {
         if (Date.now() - event.sample.at > TELEMETRY_STALE_MS) return
-        this.change({ vehicleState: 'online' })
-        this.lastStateAt = Math.max(this.lastStateAt, event.sample.at)
         this.received(event.sample)
+        if (this.state.lastLiveReadingAt === event.sample.at) {
+          this.lastStateAt = Math.max(this.lastStateAt, event.sample.at)
+        }
         return
       }
       if (event.at < this.lastStateAt) return
@@ -190,6 +207,8 @@ export class MeterController {
       if (!this.state.tracker.active?.awaitingGear) return
       const gear = await readCachedGear(settings.vin, this.token, signal)
       if (gear && !signal.aborted) this.updateTracker(restoreContinuity(this.state.tracker, gear, Date.now()))
+    }).catch(() => {
+      if (!session.signal.aborted) this.change({ transport: 'blocked', lastLiveReadingAt: undefined, liveFields: {} })
     }).finally(() => {
       if (session === this.stream) this.stream = undefined
     })
@@ -214,7 +233,10 @@ export class MeterController {
     this.stopDemoTimer()
     this.demo = undefined
     this.key = ''
-    this.change({ settings, tracker: emptyTracker(), transport: 'idle', vehicleState: undefined, lastReceipt: undefined, busy: true })
+    this.change({
+      settings, tracker: emptyTracker(), transport: 'idle', vehicleState: undefined,
+      lastLiveReadingAt: undefined, lastSeenLiveAt: undefined, liveFields: {}, busy: true,
+    })
     const tracker = key ? this.trackerCache.get(key) ??
       await this.storage?.readTracker(key).catch(() => { this.storageFailure(); return undefined }) : undefined
     if (epoch !== this.sectionEpoch) return
@@ -267,7 +289,8 @@ export class MeterController {
     this.trackerCache.clear()
     this.change({
       busy: true, settings: defaultSettings, tracker: emptyTracker(), trips: [], hasToken: false,
-      remembersToken: false, transport: 'idle', vehicleState: undefined, lastReceipt: undefined,
+      remembersToken: false, transport: 'idle', vehicleState: undefined,
+      lastLiveReadingAt: undefined, lastSeenLiveAt: undefined, liveFields: {},
     })
     try {
       await this.storage?.clear()
@@ -276,6 +299,12 @@ export class MeterController {
     } finally {
       this.change({ busy: false })
     }
+  }
+
+  retryConnection() {
+    if (!canRetryConnection(this.state)) return
+    this.pauseLive()
+    this.startLive()
   }
 
   toggleDemo() {
@@ -289,23 +318,13 @@ export class MeterController {
   }
 }
 
-export function liveStatus(state: ViewState) {
-  if (state.tabLocked) return { label: 'Open in another tab', tone: 'quiet' }
-  if (state.settings.mode === 'demo') return { label: 'Simulation', tone: 'demo' }
-  if (!state.online) return { label: 'Phone offline', tone: 'warn' }
-  if (!state.hasToken) return { label: 'Token required', tone: 'quiet' }
-  if (!state.settings.vin) return { label: 'Select a vehicle', tone: 'quiet' }
-  if (state.transport === 'connected') {
-    if (state.vehicleState === 'asleep') return { label: 'Vehicle asleep', tone: 'quiet' }
-    if (state.vehicleState === 'offline') return { label: 'Vehicle offline', tone: 'warn' }
-    if (state.lastReceipt && state.now - state.lastReceipt > TELEMETRY_STALE_MS) {
-      return { label: 'Telemetry is stale', tone: 'warn' }
-    }
-    if (state.lastReceipt) return { label: 'Live telemetry', tone: 'good' }
-  }
-  return {
-    label: state.transport === 'idle' ? 'Disconnected' :
-      state.transport === 'blocked' ? 'Browser connection blocked' : statusText[state.transport],
-    tone: state.transport === 'connected' || state.transport === 'idle' ? 'quiet' : 'warn',
-  }
+export function canRetryConnection(state: ViewState) {
+  return state.settings.mode === 'live' && !!state.settings.vin && state.hasToken && state.online &&
+    !state.tabLocked && !state.busy && ['idle', 'blocked', 'reconnecting', 'unavailable'].includes(state.transport)
+}
+
+export function hasFreshLiveReading(state: ViewState) {
+  return state.transport === 'connected' && state.online && state.vehicleState !== 'asleep' &&
+    state.vehicleState !== 'offline' && state.lastLiveReadingAt !== undefined &&
+    state.now - state.lastLiveReadingAt <= TELEMETRY_STALE_MS
 }

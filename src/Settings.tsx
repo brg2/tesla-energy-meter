@@ -179,7 +179,7 @@ export function Settings({ state, meter, onDone }: { state: State; meter: MeterC
             </label>}
             {selected?.polling && <p className="notice">This vehicle is set up for provider polling. Set up Fleet Telemetry in the Teslemetry console for live trip data.</p>}
             {selected?.issue && <p className="notice">Teslemetry reports a configuration issue ({selected.issue.replaceAll('_', ' ')}).</p>}
-            <p className="fine">iOS can pause recording when the app is in the background. Keep the meter open while driving. <a href="./connectivity.html">Test browser access</a></p>
+            <p className="fine">After saving, check <strong>Connection details</strong> on the Meter. iOS can pause recording when the app is in the background. <a href="./connectivity.html" target="_blank" rel="noreferrer">Test browser access</a></p>
           </>}
           {!live && <p className="fine">The simulator uses sample rates when a price is blank. Your live rates stay as entered.</p>}
         </fieldset>

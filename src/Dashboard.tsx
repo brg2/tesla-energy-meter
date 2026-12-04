@@ -1,10 +1,10 @@
 import type { ReactNode } from 'react'
-import { liveStatus } from './controller.ts'
+import { hasFreshLiveReading } from './controller.ts'
 import type { MeterController } from './controller.ts'
+import { Connection } from './Connection.tsx'
 import { decimal, distanceIn, duration, eventTime, money } from './format.ts'
 import { gasolineCost } from './pricing.ts'
-import { statusText } from './telemetry.ts'
-import { hasEnergy, packPower, TELEMETRY_STALE_MS, tripQuality } from './trips.ts'
+import { hasEnergy, packPower, tripQuality } from './trips.ts'
 
 type State = ReturnType<MeterController['getSnapshot']>
 
@@ -35,9 +35,8 @@ export function Dashboard({ state, meter, openSettings, startDemo }: {
   )
 
   const demo = settings.mode === 'demo'
-  const status = liveStatus(state)
-  const activelyReceiving = demo || (state.transport === 'connected' && state.online &&
-    state.vehicleState !== 'asleep' && state.vehicleState !== 'offline' && !!state.lastReceipt)
+  const activelyReceiving = demo || hasFreshLiveReading(state)
+  const lastReading = demo ? tracker.lastAt : state.lastSeenLiveAt
   const power = activelyReceiving ? packPower(tracker.readings, now)?.value : undefined
   const distance = trip?.distance == null ? null : distanceIn(trip.distance, settings.units)
   const knownEnergy = !!trip && hasEnergy(trip)
@@ -46,33 +45,32 @@ export function Dashboard({ state, meter, openSettings, startDemo }: {
   const gasoline = trip ? gasolineCost(trip.distance, trip.pricing) : null
   const savings = gasoline !== null && cost !== null ? gasoline - cost : null
   const quality = trip ? tripQuality(trip) : []
-  const paused = !!tracker.active && (tracker.active.awaitingGear || !activelyReceiving ||
-    !!state.lastReceipt && now - state.lastReceipt > TELEMETRY_STALE_MS)
+  const paused = !!tracker.active && (tracker.active.awaitingGear || !activelyReceiving)
   const elapsed = trip ? (trip.endedAt ?? (paused ? trip.updatedAt : Math.max(now, trip.updatedAt))) - trip.startedAt : null
   const battery = tracker.readings.soc?.value
   const remaining = tracker.readings.remaining?.value
+  let waiting = 'Waiting for a drive'
+  if (!demo && !activelyReceiving) waiting = 'Waiting for live vehicle data'
+  else if (!demo && !tracker.readings.gear?.value) waiting = 'Waiting for a Gear reading'
+  const energySource = demo ? 'Simulated vehicle readings' :
+    trip?.method === 'counters' ? 'Energy from vehicle counters' : 'Energy estimated from battery power'
 
   return (
     <section className="dashboard" aria-label="Trip meter">
       <header className="dash-line">
         <div>
-          <h1>{demo ? 'Model Y · Simulation' : settings.vehicleName || 'Tesla'}</h1>
-          <div className={'connection ' + status.tone} role="status"><i />{status.label}</div>
+          <h1>{demo ? 'Model Y · Simulation' : settings.vehicleName || (settings.vin ? 'Tesla · ' + settings.vin.slice(-4) : 'Tesla')}</h1>
+          {demo && <div className="connection demo"><i />Simulation</div>}
         </div>
         <div className="last-update">
-          <span>Last vehicle update</span>
-          <time dateTime={tracker.lastAt ? new Date(tracker.lastAt).toISOString() : undefined}>
-            {tracker.lastAt ? eventTime(tracker.lastAt) : '—'}
+          <span>{demo ? 'Last demo update' : 'Last live reading'}</span>
+          <time dateTime={lastReading ? new Date(lastReading).toISOString() : undefined}>
+            {lastReading ? eventTime(lastReading) : '—'}
           </time>
         </div>
       </header>
 
-      {!demo && state.transport === 'blocked' && (
-        <p className="notice">{statusText.blocked} <a href="./connectivity.html">Run connection test</a></p>
-      )}
-      {!demo && (state.transport === 'unauthorized' || state.transport === 'forbidden' || state.transport === 'unavailable') && (
-        <p className="notice">{statusText[state.transport]} <button onClick={openSettings}>Open settings</button></p>
-      )}
+      {!demo && <Connection state={state} meter={meter} openSettings={openSettings} />}
 
       <div className="meter-layout">
         <div className="hero">
@@ -111,9 +109,8 @@ export function Dashboard({ state, meter, openSettings, startDemo }: {
             <Metric label="Battery energy left" value={remaining == null ? '—' : decimal(remaining, 1)} unit="kWh" />
           </dl>
           <div className="detail-footer">
-            <p>{trip ? (demo ? 'Simulated vehicle readings' :
-              trip.method === 'counters' ? 'Energy from vehicle counters' : 'Energy estimated from battery power') :
-              'Waiting for a drive'}{quality.length > 0 && ' · ' + quality.join(', ')}</p>
+            <p>{!trip ? waiting : tracker.active && !knownEnergy ? 'Waiting for usable energy readings' : energySource}
+              {quality.length > 0 && ' · ' + quality.join(', ')}</p>
             {trip && <button className="text-button" onClick={() => meter.reset()} disabled={state.tabLocked}>Reset meter</button>}
           </div>
         </div>

@@ -79,6 +79,18 @@ nav button[aria-current] { background: var(--surface); color: #fff; }
 .connection i { width: 7px; height: 7px; border-radius: 50%; background: currentColor; flex: 0 0 7px; }
 .connection.good { color: var(--green); }
 .connection.demo, .connection.warn { color: var(--amber); }
+.connection-panel { border-top: 1px solid var(--line); padding-block: 8px 3px; }
+.connection-panel .connection { font-size: .94rem; font-weight: 650; }
+.connection-hint { margin-top: 7px; color: var(--secondary); font-size: .83rem; line-height: 1.4; }
+.connection-details summary { cursor: pointer; min-height: 44px; padding-block: 11px; color: #d8dcd8; }
+.connection-facts { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px 12px; font-size: .82rem; }
+.connection-facts div { display: contents; }
+.connection-facts dt { color: var(--secondary); }
+.connection-facts dd { overflow-wrap: anywhere; }
+.trip-signals { margin-top: 14px; }
+.trip-signals > p { margin-bottom: 7px; font-size: .82rem; font-weight: 650; }
+.connection-actions { align-items: center; margin-block: 7px 9px; font-size: .83rem; }
+.connection-actions a { display: inline-flex; min-height: 44px; align-items: center; }
 .last-update {
   display: flex;
   flex-direction: column;

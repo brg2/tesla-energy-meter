@@ -209,7 +209,9 @@ export async function connectLive(
 
   while (!signal.aborted) {
     const connection = new AbortController()
-    const requestSignal = AbortSignal.any([signal, connection.signal])
+    const abortConnection = () => connection.abort()
+    signal.addEventListener('abort', abortConnection, { once: true })
+    const requestSignal = connection.signal
     let status: StreamStatus = 'blocked'
     let minimumDelay = 0
     let timer = setTimeout(() => connection.abort(), 12_000)
@@ -255,6 +257,7 @@ export async function connectLive(
     } finally {
       clearTimeout(timer)
       connection.abort()
+      signal.removeEventListener('abort', abortConnection)
     }
     if (signal.aborted) return
     onStatus(status)

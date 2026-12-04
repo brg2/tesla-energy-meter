@@ -2,6 +2,13 @@ import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
 import { readFile } from 'node:fs/promises'
 
+declare global {
+  interface Window {
+    testOpenStream(): void
+    testSendFrame(payload: object): void
+  }
+}
+
 const vin = '5YJYGDEE0MF000000'
 const fakeToken = 'fixture-only-credential'
 
@@ -67,6 +74,65 @@ test('production shell installs a service worker, reopens offline and functions 
 
 test.describe('teslemetry fixtures', () => {
   test.use({ serviceWorkers: 'block' })
+
+  test('connection details distinguish browser failure, an open stream, live readings and stale data', async ({ page }) => {
+    await page.clock.install()
+    await page.addInitScript(() => {
+      const realFetch = window.fetch.bind(window)
+      let permitStream = false
+      let controller: ReadableStreamDefaultController<Uint8Array>
+      Object.assign(window, {
+        testOpenStream() { permitStream = true },
+        testSendFrame(payload: object) {
+          const data = JSON.stringify({ createdAt: new Date().toISOString(), ...payload })
+          controller.enqueue(new TextEncoder().encode('data: ' + data + '\n\n'))
+        },
+      })
+      window.fetch = async (input, init) => {
+        if (typeof input !== 'string' || !input.startsWith('https://api.teslemetry.com/sse/')) return realFetch(input, init)
+        if (!permitStream) throw new TypeError('Test browser failure')
+        const body = new ReadableStream<Uint8Array>({ start(active) { controller = active } })
+        init?.signal?.addEventListener('abort', () => controller.error(new DOMException('Aborted', 'AbortError')), { once: true })
+        return new Response(body, { headers: { 'Content-Type': 'text/event-stream' } })
+      }
+    })
+
+    await page.goto('/')
+    await page.getByRole('button', { name: 'Set up live meter' }).click()
+    await page.getByLabel('Vehicle VIN').fill(vin)
+    await page.getByLabel('Access token', { exact: true }).fill(fakeToken)
+    await page.getByText('I created a token with only Vehicle data enabled.').click()
+    await page.getByRole('button', { name: 'Save settings' }).click()
+    const panel = page.getByRole('region', { name: 'Teslemetry connection' })
+    const status = panel.getByRole('status')
+    await expect(status).toHaveText('Connection blocked or unreachable')
+    await panel.getByText('Connection details', { exact: true }).click()
+    await expect(panel.getByText('Loaded for this session')).toBeVisible()
+    await expect(panel.getByText('Browser could not open the stream')).toBeVisible()
+    await expect(panel.getByRole('link', { name: 'Browser test' })).toHaveAttribute('target', '_blank')
+    await page.evaluate(() => window.testOpenStream())
+    await panel.getByRole('button', { name: 'Retry connection' }).click()
+    await expect(status).toHaveText('Stream open · waiting for readings')
+    await expect(panel.getByText('Open, authenticated')).toBeVisible()
+
+    const send = (payload: object) => page.evaluate(payload => window.testSendFrame(payload), payload)
+    await send({ vin, state: 'asleep', isCache: true })
+    await expect(status).toHaveText('Stream open · vehicle asleep')
+    await send({ vin, isCache: true, data: { BatteryLevel: 83 } })
+    await send({ vin, data: { Gear: null } })
+    await expect(panel.getByText('Invalid value reported')).toBeVisible()
+    await expect(status).toHaveText('Stream open · vehicle asleep')
+
+    await page.clock.runFor(100)
+    await send({ vin, data: { Gear: 'ShiftStateP', BatteryLevel: 83, PackVoltage: 400, Odometer: 130 } })
+    await expect(status).toHaveText('Receiving live vehicle data')
+    await expect(panel.getByText('One of two fields received')).toBeVisible()
+    const reading = page.locator('.last-update time')
+    await expect(reading).toHaveAttribute('datetime', /T/)
+    await page.clock.fastForward(76_000)
+    await expect(status).toHaveText('Stream open · readings stale')
+    await expect(reading).toHaveAttribute('datetime', /T/)
+  })
 
   test('mock provider uses restricted Bearer credentials, read-only SSE and correct net cost', async ({ page }) => {
     const requests: { method: string; url: string; auth: string | null }[] = []
@@ -145,6 +211,10 @@ test.describe('teslemetry fixtures', () => {
     await page.getByLabel('Remember token on this device').check()
     await page.getByRole('button', { name: 'Save settings' }).click()
     await expect(page.getByText('Teslemetry rejected this token.', { exact: false }).first()).toBeVisible()
+    const connection = page.getByRole('region', { name: 'Teslemetry connection' })
+    await expect(connection.getByRole('status')).toHaveText('Token rejected')
+    await connection.getByText('Connection details', { exact: true }).click()
+    await expect(connection.getByText('Authentication failed (HTTP 401)')).toBeVisible()
     await expect.poll(() => savedCredential(page)).toBe(fakeToken)
     await page.reload()
     await page.getByRole('button', { name: 'Settings', exact: true }).click()
