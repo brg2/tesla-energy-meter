@@ -17,6 +17,8 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 12
+    env:
+      VITE_TESLA_METER_NGROK_URL: ${{ vars.TESLA_METER_NGROK_URL }}
     steps:
       - uses: actions/checkout@v6
         with:

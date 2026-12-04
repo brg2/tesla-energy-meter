@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
 import { readFile } from 'node:fs/promises'
+import { normalizeNgrokOrigin } from '../src/endpoint.ts'
 
 declare global {
   interface Window {
@@ -11,6 +12,7 @@ declare global {
 
 const vin = '5YJYGDEE0MF000000'
 const fakeToken = 'fixture-only-credential'
+const relayOrigin = normalizeNgrokOrigin(process.env.VITE_TESLA_METER_NGROK_URL)
 
 async function savedCredential(page: Page) {
   return page.evaluate(() => new Promise<unknown>((resolve, reject) => {
@@ -79,6 +81,50 @@ test('production shell installs a service worker, reopens offline and functions 
 
 test.describe('teslemetry fixtures', () => {
   test.use({ serviceWorkers: 'block' })
+
+  test('Mac Studio connection selects the configured tunnel and keeps the token in a header', async ({ page }) => {
+    test.skip(!relayOrigin, 'This build has no configured Mac Studio tunnel.')
+    const requests: { url: string; method: string; auth: string | null; skip: string | null }[] = []
+    await page.route(relayOrigin + '/**', async route => {
+      const request = route.request()
+      const headers = {
+        'Access-Control-Allow-Origin': 'http://localhost:4173',
+        'Access-Control-Allow-Headers': 'authorization,ngrok-skip-browser-warning',
+        'Access-Control-Allow-Methods': 'GET',
+      }
+      if (request.method() === 'OPTIONS') { await route.fulfill({ status: 204, headers }); return }
+      requests.push({
+        url: request.url(), method: request.method(), auth: await request.headerValue('authorization'),
+        skip: await request.headerValue('ngrok-skip-browser-warning'),
+      })
+      if (new URL(request.url()).pathname === '/api/metadata') {
+        await route.fulfill({ headers, json: { scopes: ['vehicle_device_data'], vehicles: { [vin]: { name: 'Test Tesla', access: true } } } })
+      } else {
+        await route.fulfill({ headers, status: 401 })
+      }
+    })
+    await page.goto('/')
+    await page.getByRole('button', { name: 'Set up live meter' }).click()
+    await page.getByLabel('Connection route').selectOption('ngrok')
+    await page.getByLabel('Access token', { exact: true }).fill(fakeToken)
+    await page.getByText('I created a token with only Vehicle data enabled.').click()
+    await page.getByRole('button', { name: 'Find vehicles' }).click()
+    await expect(page.getByRole('combobox', { name: 'Vehicle', exact: true })).toHaveValue(vin)
+    await page.getByRole('button', { name: 'Save settings' }).click()
+    const connection = page.getByRole('region', { name: 'Teslemetry connection' })
+    await expect(connection.getByRole('status')).toHaveText('Token rejected')
+    await connection.getByText('Connection details', { exact: true }).click()
+    await expect(connection.getByText('Mac Studio via ngrok')).toBeVisible()
+    expect(requests.map(request => new URL(request.url).pathname)).toEqual(['/api/metadata', '/sse/' + vin])
+    for (const request of requests) {
+      expect(request.method).toBe('GET')
+      expect(request.auth).toBe('Bearer ' + fakeToken)
+      expect(request.skip).toBe('true')
+      expect(request.url).not.toContain(fakeToken)
+    }
+    await page.getByRole('button', { name: 'Settings', exact: true }).click()
+    await expect(page.getByLabel('Connection route')).toHaveValue('ngrok')
+  })
 
   test('connection details distinguish browser failure, an open stream, live readings and stale data', async ({ page }) => {
     await page.clock.install()

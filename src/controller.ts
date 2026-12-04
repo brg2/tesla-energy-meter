@@ -1,4 +1,5 @@
 import { createDemo } from './demo.ts'
+import { endpointFor } from './endpoint-config.ts'
 import { defaultSettings, demoPricing } from './model.ts'
 import type { Pricing, Sample, Settings, Signals, Tracker, Trip } from './model.ts'
 import { openStorage } from './storage.ts'
@@ -177,7 +178,8 @@ export class MeterController {
 
   private startLive() {
     const { settings, online, tabLocked, busy } = this.state
-    if (settings.mode !== 'live' || !settings.vin || !this.token || !online ||
+    const endpoint = endpointFor(settings.connectionRoute)
+    if (!endpoint || settings.mode !== 'live' || !settings.vin || !this.token || !online ||
         tabLocked || busy || document.hidden || this.stream) return
 
     const session = new AbortController()
@@ -205,9 +207,9 @@ export class MeterController {
       if (event.state !== 'online' && !event.cached) this.updateTracker(endUnobserved(this.state.tracker))
     }, async signal => {
       if (!this.state.tracker.active?.awaitingGear) return
-      const gear = await readCachedGear(settings.vin, this.token, signal)
+      const gear = await readCachedGear(settings.vin, this.token, signal, endpoint)
       if (gear && !signal.aborted) this.updateTracker(restoreContinuity(this.state.tracker, gear, Date.now()))
-    }).catch(() => {
+    }, endpoint).catch(() => {
       if (!session.signal.aborted) this.change({ transport: 'blocked', lastLiveReadingAt: undefined, liveFields: {} })
     }).finally(() => {
       if (session === this.stream) this.stream = undefined
@@ -267,7 +269,8 @@ export class MeterController {
       await this.select(settings)
     } else {
       this.change({ settings })
-      if (token !== null && settings.mode === 'live') {
+      if (settings.mode === 'live' && (token !== null ||
+          (before.connectionRoute ?? 'direct') !== (settings.connectionRoute ?? 'direct'))) {
         this.pauseLive()
         this.startLive()
       }
@@ -320,7 +323,8 @@ export class MeterController {
 
 export function canRetryConnection(state: ViewState) {
   return state.settings.mode === 'live' && !!state.settings.vin && state.hasToken && state.online &&
-    !state.tabLocked && !state.busy && ['idle', 'blocked', 'reconnecting', 'unavailable'].includes(state.transport)
+    !!endpointFor(state.settings.connectionRoute) && !state.tabLocked && !state.busy &&
+    ['idle', 'blocked', 'reconnecting', 'unavailable'].includes(state.transport)
 }
 
 export function hasFreshLiveReading(state: ViewState) {

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import type { MeterController } from './controller.ts'
+import { endpointFor, ngrokOrigin } from './endpoint-config.ts'
 import type { Settings as Preferences, TimeRate } from './model.ts'
 import { validateSettings } from './pricing.ts'
 import { discoverVehicles } from './telemetry.ts'
@@ -38,13 +39,15 @@ export function Settings({ state, meter, onDone }: { state: State; meter: MeterC
   async function listVehicles() {
     const issue = checkToken()
     if (issue) { setFeedback(issue); return }
+    const endpoint = endpointFor(draft.connectionRoute)
+    if (!endpoint) { setFeedback('This release has no configured ngrok tunnel. Select Direct Teslemetry.'); return }
     query.current?.abort()
     const controller = new AbortController()
     query.current = controller
     setFeedback('')
     setLoading(true)
     try {
-      const list = await discoverVehicles(token.trim(), AbortSignal.any([controller.signal, AbortSignal.timeout(12_000)]))
+      const list = await discoverVehicles(token.trim(), AbortSignal.any([controller.signal, AbortSignal.timeout(12_000)]), endpoint)
       if (controller.signal.aborted) return
       setVehicles(list)
       if (list.length === 1) {
@@ -147,6 +150,15 @@ export function Settings({ state, meter, onDone }: { state: State; meter: MeterC
             </select>
           </label>
           {live && <>
+            {(ngrokOrigin || draft.connectionRoute === 'ngrok') && <label>Connection route
+              <select value={draft.connectionRoute ?? 'direct'} onChange={e => {
+                update('connectionRoute', e.target.value === 'ngrok' ? 'ngrok' : 'direct')
+              }}>
+                <option value="direct">Direct Teslemetry</option>
+                <option value="ngrok" disabled={!ngrokOrigin}>Mac Studio via ngrok</option>
+              </select>
+            </label>}
+            {draft.connectionRoute === 'ngrok' && <p className="fine">Start the tunnel on your Mac Studio before using this route. Your Teslemetry token passes through the configured ngrok endpoint in an authorization header.</p>}
             <p>In the <a href="https://teslemetry.com/console/api" target="_blank" rel="noreferrer">Teslemetry console</a>, turn off Full access and grant only Vehicle data. Untick Vehicle location and leave command permissions off.</p>
             <label>Access token
               <input type="password" autoComplete="new-password" autoCapitalize="none" spellCheck={false}

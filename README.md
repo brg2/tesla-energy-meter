@@ -13,7 +13,7 @@ A locally stored trip meter for a Tesla Model Y. The iPhone dashboard shows esti
 
 Safari can suspend the web app when it leaves the foreground or the phone locks. Keep it open to receive live updates. The service worker caches the app shell so it can reopen offline after its first successful load. Trips and settings are kept in the browser profile. iOS may treat Safari and the Home Screen installation as separate profiles, and browser storage can be cleared or evicted. Use **History → Export CSV** to keep a copy.
 
-## Live setup and current availability
+## Direct live setup and current availability
 
 On December 4, 2026, Teslemetry returned HTTP 404 with no `Access-Control-Allow-Origin` header for a Fetch authorization preflight from `https://brg2.github.io`. The API accepted the same test from its own website origin. Chrome also blocked the direct fetch from a test GitHub Pages origin, including against the documented North American and European hosts. The browser sends the preflight before it sends the Bearer token. This needs a provider-side CORS change to allow the Pages origin and the authorization header for the read-only API routes below. The app ships the direct integration and simulation. Authenticated streaming against a real vehicle remains unverified.
 
@@ -25,6 +25,18 @@ Once the provider permits the origin:
 4. Enter the restricted token in the app. Use **Find vehicles** or enter the VIN directly. Save your electricity rate and select your vehicle. The app waits for telemetry as the vehicle comes online on its own.
 
 On **Meter**, open **Connection details** to see whether the token is loaded, Teslemetry accepted the stream, and key trip fields arrived. The panel is available during setup and Simulation as well. The green **Receiving live vehicle data** status requires a recent, valid vehicle reading. A connected stream can still be waiting for the vehicle or for its configured fields. Use **Retry connection** for a failed connection or **Browser test** to check cross-origin access with a dummy token.
+
+## Optional Mac Studio connection
+
+The GitHub Pages app can connect through the ngrok agent on your Mac Studio while direct browser access is unavailable. The agent forwards the permitted requests to Teslemetry over verified HTTPS. Keep your Mac awake, online and running the agent during drives.
+
+1. On the Mac Studio, install ngrok and have the agent signed in. If a new installation needs its authtoken, set it with ngrok on that machine using `ngrok config add-authtoken`. An ngrok authtoken belongs in local agent configuration.
+2. From the repository directory on the Mac Studio, run `./scripts/run-ngrok.sh`. The script uses the domain automatically assigned by ngrok. Pass a reserved ngrok URL as the first argument if you need to use a specific domain. Leave the terminal running while you use the meter. Press Control-C to stop it.
+3. In the PWA, select **Settings → Vehicle connection → Connection route → Mac Studio via ngrok**. Use the same restricted Teslemetry token and VIN, then save. Check **Connection details** on the Meter for stream and vehicle status.
+
+The tracked [ngrok Traffic Policy](ngrok/traffic-policy.yml) handles the Pages preflight and forwards authenticated `GET` requests for vehicle discovery, the selected vehicle’s SSE endpoint, and the cache-only Gear lookup. The policy rejects other routes, methods, and token query parameters. The browser sends the restricted Teslemetry token only in the Authorization header. ngrok terminates the client HTTPS connection and passes the header through, so keep [Traffic Inspector full capture](https://ngrok.com/docs/obs/traffic-inspection/http-requests) disabled for this tunnel. The launcher also disables the agent’s local HTTP inspection.
+
+The Pages build reads the **public tunnel origin** from the repository Actions variable `TESLA_METER_NGROK_URL`. If you change the domain, update that variable and rerun **Test and deploy Pages** on `main`. The build permits connections only to the exact configured ngrok origin and the direct Teslemetry API. For a local build, set `VITE_TESLA_METER_NGROK_URL` to the same origin. The tracked tunnel policy allows the production Pages origin.
 
 ## Telemetry and trip boundaries
 
@@ -62,7 +74,7 @@ Fetch uses capped exponential backoff with jitter for retryable failures. The me
 
 ## Privacy
 
-No analytics, remote scripts, command calls, wake calls or browser location requests. The app sends the token only to the Teslemetry API in a Bearer header. It suppresses redirects, cookies, referrers and browser caching on API calls. Production enforces a Content Security Policy that limits scripts and assets to this site and API connections to Teslemetry. The service worker caches the same-origin application shell only.
+No analytics, remote scripts, command calls, wake calls or browser location requests. The app uses a Bearer header for either direct Teslemetry access or the explicitly selected ngrok route. It suppresses redirects, cookies, referrers and browser caching on API calls. Production enforces a Content Security Policy that limits scripts and assets to this site and API connections to the approved endpoints. The service worker caches the same-origin application shell only.
 
 The token stays in memory by default. **Remember token on this device** saves it unencrypted in IndexedDB, where code on this origin and someone with access to your browser profile can read it. **Remove credentials** disconnects and clears the token. **Erase local data** removes settings, credentials and trips from the current profile. Revoke tokens in Teslemetry to invalidate them at the provider.
 

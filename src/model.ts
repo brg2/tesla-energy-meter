@@ -1,3 +1,5 @@
+import type { ConnectionRoute } from './endpoint.ts'
+
 export type Gear = 'P' | 'D' | 'R' | 'N'
 export type Source = 'live' | 'demo'
 export type Units = 'mi' | 'km'
@@ -39,6 +41,7 @@ export interface Pricing {
 export interface Settings extends Pricing {
   units: Units
   mode: Source | 'setup'
+  connectionRoute?: ConnectionRoute
   vin: string
   vehicleName: string
 }

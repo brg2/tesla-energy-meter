@@ -1,5 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { normalizeNgrokOrigin } from '../src/endpoint.ts'
 import { backoff, browserRequest, connectLive, parseLiveEvent, readCachedGear, retryAfter, SseParser } from '../src/telemetry.ts'
 
 const vin = '5YJYGDEE0MF000000'
@@ -47,8 +48,33 @@ test('request uses a header and suppresses redirects, cookies, browser cache and
   assert.equal(init.mode, 'cors')
   assert.equal(init.cache, 'no-store')
   assert.equal(init.referrerPolicy, 'no-referrer')
+  assert.equal(new Headers(init.headers).has('ngrok-skip-browser-warning'), false)
 })
 
+test('only an exact HTTPS ngrok origin can be configured for the Mac route', () => {
+  assert.equal(normalizeNgrokOrigin('https://meter.ngrok-free.dev/'), 'https://meter.ngrok-free.dev')
+  assert.equal(normalizeNgrokOrigin('https://meter.ngrok.app'), 'https://meter.ngrok.app')
+  for (const invalid of [
+    'http://meter.ngrok-free.dev', 'https://example.com', 'https://meter.ngrok-free.dev.example.com',
+    'https://meter.ngrok-free.dev/path', 'https://meter.ngrok-free.dev:444',
+    'https://meter.ngrok-free.dev?token=dummy', 'https://user@meter.ngrok-free.dev',
+  ]) assert.equal(normalizeNgrokOrigin(invalid), undefined, invalid)
+})
+
+test('Mac route sends Bearer and the ngrok browser header to the configured endpoint', async t => {
+  const endpoint = { origin: 'https://meter.ngrok-free.dev', throughNgrok: true }
+  t.mock.method(globalThis, 'fetch', (url: string, init: RequestInit) => {
+    assert.equal(url, endpoint.origin + '/sse/' + vin + '?cache=true&topics=state%2Cdata')
+    const headers = new Headers(init.headers)
+    assert.equal(headers.get('Authorization'), 'Bearer test-only-token')
+    assert.equal(headers.get('ngrok-skip-browser-warning'), 'true')
+    return Promise.resolve(new Response(null, { status: 401 }))
+  })
+  const statuses: string[] = []
+  await connectLive(vin, 'test-only-token', new AbortController().signal, status => statuses.push(status),
+    () => assert.fail(), undefined, endpoint)
+  assert.deepEqual(statuses, ['connecting', 'unauthorized'])
+})
 test('retry policy caps exponential delays and accepts server seconds or HTTP dates', () => {
   assert.equal(backoff(1, 1), 2000)
   assert.equal(backoff(2, 1), 4000)

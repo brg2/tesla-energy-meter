@@ -1,6 +1,7 @@
 import type { Gear, Sample, SignalPatch } from './model.ts'
+import { directEndpoint } from './endpoint.ts'
+import type { TelemetryEndpoint } from './endpoint.ts'
 
-const origin = 'https://api.teslemetry.com'
 const validVin = /^[A-HJ-NPR-Z0-9]{17}$/
 const gearValues: Record<string, Gear> = { ShiftStateP: 'P', ShiftStateD: 'D', ShiftStateR: 'R', ShiftStateN: 'N' }
 const numericSignals = {
@@ -50,11 +51,12 @@ export function parseLiveEvent(input: string, vin: string, now = Date.now()): Li
   return Object.keys(fields).length ? { sample: { at, fields } } : undefined
 }
 
-export function browserRequest(token: string, accept: string, signal: AbortSignal): RequestInit {
+export function browserRequest(token: string, accept: string, signal: AbortSignal, endpoint = directEndpoint): RequestInit {
+  const headers: Record<string, string> = { Authorization: 'Bearer ' + token, Accept: accept }
+  if (endpoint.throughNgrok) headers['ngrok-skip-browser-warning'] = 'true'
   return {
     method: 'GET', credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer',
-    cache: 'no-store', mode: 'cors', headers: { Authorization: 'Bearer ' + token, Accept: accept },
-    signal,
+    cache: 'no-store', mode: 'cors', headers, signal,
   }
 }
 
@@ -77,12 +79,12 @@ export const statusText: Record<StreamStatus, string> = {
   limited: 'Teslemetry rate limit reached. Waiting before retrying…',
 }
 
-export async function discoverVehicles(token: string, signal: AbortSignal): Promise<Vehicle[]> {
+export async function discoverVehicles(token: string, signal: AbortSignal, endpoint = directEndpoint): Promise<Vehicle[]> {
   let response: Response
   try {
-    response = await fetch(origin + '/api/metadata', browserRequest(token, 'application/json', signal))
+    response = await fetch(endpoint.origin + '/api/metadata', browserRequest(token, 'application/json', signal, endpoint))
   } catch {
-    throw new Error(statusText.blocked)
+    throw new Error(endpoint.throughNgrok ? 'Could not reach the ngrok tunnel. Start it on your Mac Studio and retry.' : statusText.blocked)
   }
   if (!response.ok) throw new Error(statusText[statusOf(response.status)])
 
@@ -103,11 +105,11 @@ export async function discoverVehicles(token: string, signal: AbortSignal): Prom
   })
 }
 
-export async function readCachedGear(vin: string, token: string, signal: AbortSignal) {
+export async function readCachedGear(vin: string, token: string, signal: AbortSignal, endpoint = directEndpoint) {
   if (!validVin.test(vin)) return
   try {
-    const response = await fetch(origin + '/api/1/vehicles/' + vin + '/telemetry?fields=Gear',
-      browserRequest(token, 'application/json', AbortSignal.any([signal, AbortSignal.timeout(4_000)])))
+    const response = await fetch(endpoint.origin + '/api/1/vehicles/' + vin + '/telemetry?fields=Gear',
+      browserRequest(token, 'application/json', AbortSignal.any([signal, AbortSignal.timeout(4_000)]), endpoint))
     if (!response.ok) { await response.body?.cancel(); return }
     const wrapper = asObject(await response.json())
     const metadata = asObject(wrapper?.response)
@@ -200,9 +202,10 @@ export async function connectLive(
   vin: string, token: string, signal: AbortSignal,
   onStatus: (status: StreamStatus) => void, onEvent: (event: LiveEvent) => void,
   onOpen?: (signal: AbortSignal) => Promise<void>,
+  endpoint: TelemetryEndpoint = directEndpoint,
 ) {
   if (!validVin.test(vin)) { onStatus('unavailable'); return }
-  const url = origin + '/sse/' + vin + '?cache=true&topics=state%2Cdata'
+  const url = endpoint.origin + '/sse/' + vin + '?cache=true&topics=state%2Cdata'
   let failures = 0
   let serverDelay = 0
   onStatus('connecting')
@@ -216,7 +219,7 @@ export async function connectLive(
     let minimumDelay = 0
     let timer = setTimeout(() => connection.abort(), 12_000)
     try {
-      const response = await fetch(url, browserRequest(token, 'text/event-stream', requestSignal))
+      const response = await fetch(url, browserRequest(token, 'text/event-stream', requestSignal, endpoint))
       if (!response.ok) {
         status = statusOf(response.status)
         minimumDelay = retryAfter(response.headers.get('Retry-After')) || (status === 'limited' ? 60_000 : 0)

@@ -1,0 +1,62 @@
+# The browser origin is the GitHub Pages host, with no repository path.
+on_http_request:
+  - expressions:
+      - "!('origin' in req.headers) || req.headers['origin'] != ['https://brg2.github.io']"
+    actions:
+      - type: deny
+
+  # Limit the tunnel to exactly the provider reads the meter uses.
+  - expressions:
+      - >-
+        !(
+          (req.url.path == '/api/metadata' && req.url.query == '') ||
+          (req.url.path.matches('^/sse/[A-HJ-NPR-Z0-9]{17}$') &&
+            req.url.query_params == {'cache': ['true'], 'topics': ['state,data']}) ||
+          (req.url.path.matches('^/api/1/vehicles/[A-HJ-NPR-Z0-9]{17}/telemetry$') &&
+            req.url.query_params == {'fields': ['Gear']})
+        )
+    actions:
+      - type: deny
+
+  - expressions:
+      - "req.method == 'OPTIONS'"
+    actions:
+      - type: custom-response
+        config:
+          status_code: 204
+          headers:
+            access-control-allow-origin: https://brg2.github.io
+            access-control-allow-methods: GET
+            access-control-allow-headers: authorization, ngrok-skip-browser-warning
+            access-control-max-age: '600'
+            vary: Origin
+
+  - expressions:
+      - >-
+        req.method != 'GET' ||
+        !('authorization' in req.headers) ||
+        req.headers['authorization'].size() != 1 ||
+        !req.headers['authorization'][0].startsWith('Bearer ')
+    actions:
+      - type: deny
+
+  - actions:
+      - type: remove-headers
+        config:
+          headers: [origin, referer, cookie, ngrok-skip-browser-warning]
+      - type: add-headers
+        config:
+          headers:
+            host: api.teslemetry.com
+
+on_http_response:
+  - actions:
+      - type: remove-headers
+        config:
+          headers: [access-control-allow-origin, access-control-allow-credentials, cache-control, set-cookie]
+      - type: add-headers
+        config:
+          headers:
+            access-control-allow-origin: https://brg2.github.io
+            access-control-expose-headers: retry-after, ngrok-error-code
+            cache-control: no-store
