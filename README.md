@@ -30,9 +30,16 @@ On **Meter**, open **Connection details** to see whether the token is loaded, Te
 
 The GitHub Pages app can connect through the ngrok agent on your Mac Studio while direct browser access is unavailable. The agent forwards the permitted requests to Teslemetry over verified HTTPS. Keep your Mac awake, online and running the agent during drives.
 
-1. On the Mac Studio, install ngrok and have the agent signed in. If a new installation needs its authtoken, set it with ngrok on that machine using `ngrok config add-authtoken`. An ngrok authtoken belongs in local agent configuration.
+1. On the Mac Studio, install ngrok. Create `~/Library/Application Support/TeslaEnergyMeter/ngrok.yml` with the contents below. Insert an agent authtoken from your personal ngrok account and keep the file private. The launcher uses this file explicitly and clears inherited ngrok credential variables.
 2. From the repository directory on the Mac Studio, run `./scripts/run-ngrok.sh`. The script uses the domain automatically assigned by ngrok. Pass a reserved ngrok URL as the first argument if you need to use a specific domain. Leave the terminal running while you use the meter. Press Control-C to stop it.
 3. In the PWA, select **Settings → Vehicle connection → Connection route → Mac Studio via ngrok**. Use the same restricted Teslemetry token and VIN, then save. Check **Connection details** on the Meter for stream and vehicle status.
+
+```yaml
+version: "3"
+agent:
+  authtoken: ""
+  web_addr: 127.0.0.1:4041
+```
 
 The tracked [ngrok Traffic Policy](ngrok/traffic-policy.yml) handles the Pages preflight and forwards authenticated `GET` requests for vehicle discovery, the selected vehicle’s SSE endpoint, and the cache-only Gear lookup. The policy rejects other routes, methods, and token query parameters. The browser sends the restricted Teslemetry token only in the Authorization header. ngrok terminates the client HTTPS connection and passes the header through, so keep [Traffic Inspector full capture](https://ngrok.com/docs/obs/traffic-inspection/http-requests) disabled for this tunnel. The launcher also disables the agent’s local HTTP inspection.
 
