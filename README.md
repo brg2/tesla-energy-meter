@@ -31,7 +31,7 @@ On **Meter**, open **Connection details** to see whether the token is loaded, Te
 The GitHub Pages app can connect through the ngrok agent on your Mac Studio while direct browser access is unavailable. The agent forwards the permitted requests to Teslemetry over verified HTTPS. Keep your Mac awake, online and running the agent during drives.
 
 1. On the Mac Studio, install ngrok. Create `~/Library/Application Support/TeslaEnergyMeter/ngrok.yml` with the contents below. Insert an agent authtoken from your personal ngrok account and keep the file private. The launcher uses this file explicitly and clears inherited ngrok credential variables.
-2. From the repository directory on the Mac Studio, run `./scripts/run-ngrok.sh`. The script uses the domain automatically assigned by ngrok. Pass a reserved ngrok URL as the first argument if you need to use a specific domain. Leave the terminal running while you use the meter. Press Control-C to stop it.
+2. In the personal ngrok dashboard, find the development or reserved domain you want to assign to Energy Meter. From the repository directory on the Mac Studio, run `./scripts/run-ngrok.sh https://your-energy-meter-ngrok-domain`, substituting that exact origin. Leave the terminal running while you use the meter. Press Control-C to stop it. Separate authtokens on the same account can share the account’s default development domain.
 3. In the PWA, select **Settings → Vehicle connection → Connection route → Mac Studio via ngrok**. Use the same restricted Teslemetry token and VIN, then save. Check **Connection details** on the Meter for stream and vehicle status.
 
 ```yaml
