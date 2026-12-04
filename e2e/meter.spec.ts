@@ -28,7 +28,12 @@ async function savedCredential(page: Page) {
 test('simulated cost and regen update, landscape fits, history persists and CSV downloads', async ({ page }) => {
   await page.clock.install({ time: new Date('2026-12-01T12:00:00Z') })
   await page.goto('/')
+  const connection = page.getByRole('region', { name: 'Teslemetry connection' })
+  await expect(connection.getByText('Connection details', { exact: true })).toBeVisible()
+  await expect(connection.getByRole('status')).toHaveText('Live setup incomplete')
   await page.getByRole('button', { name: 'Try simulation' }).click()
+  await expect(connection.getByText('Connection details', { exact: true })).toBeVisible()
+  await expect(connection.getByRole('status')).toHaveText('Simulation · live stream inactive')
   await page.getByRole('button', { name: 'Start demo trip' }).click()
   await page.clock.runFor(26_000)
   await expect(page.getByTestId('trip-cost')).not.toHaveText(/\$0\.00|—/)

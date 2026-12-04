@@ -71,7 +71,8 @@ nav button[aria-current] { background: var(--surface); color: #fff; }
   margin-bottom: 28px;
 }
 .onboarding h1, .screen h1 { font-size: clamp(30px, 6vw, 53px); letter-spacing: -.055em; line-height: 1.1; }
-.onboarding p { margin-block: 14px 24px; max-width: 40ch; color: var(--secondary); line-height: 1.55; }
+.onboarding > p { margin-block: 14px 24px; max-width: 40ch; color: var(--secondary); line-height: 1.55; }
+.onboarding .connection-panel { margin-top: 22px; }
 .dashboard { padding-block: 22px 16px; }
 .dash-line { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-bottom: 15px; }
 .dash-line h1 { font-size: clamp(15px, 3vw, 20px); font-weight: 660; letter-spacing: -.02em; overflow-wrap: anywhere; }

@@ -22,6 +22,8 @@ const signalGroups: { label: string; fields: (keyof Signals)[] }[] = [
 ]
 
 function displayStatus(state: ViewState) {
+  if (state.settings.mode === 'setup') return { label: 'Live setup incomplete', tone: 'quiet' }
+  if (state.settings.mode === 'demo') return { label: 'Simulation · live stream inactive', tone: 'demo' }
   if (state.tabLocked) return { label: 'Open in another tab', tone: 'quiet' }
   if (!state.online) return { label: 'Phone offline', tone: 'warn' }
   if (!state.hasToken) return { label: 'Token required', tone: 'warn' }
@@ -36,7 +38,7 @@ function displayStatus(state: ViewState) {
 }
 
 function streamHint(state: ViewState) {
-  if (state.tabLocked) return ''
+  if (state.settings.mode !== 'live' || state.tabLocked) return ''
   if (!state.online) return 'The meter will retry when your phone reconnects.'
   if (!state.hasToken) return 'Enter a Teslemetry token in Settings.'
   if (!state.settings.vin) return 'Select your Tesla or enter its VIN in Settings.'
@@ -60,7 +62,7 @@ export function Connection({ state, meter, openSettings }: {
 }) {
   const status = displayStatus(state)
   const hint = streamHint(state)
-  const needsSettings = !state.hasToken || !state.settings.vin ||
+  const needsSettings = state.settings.mode !== 'live' || !state.hasToken || !state.settings.vin ||
     state.transport === 'unauthorized' || state.transport === 'forbidden'
   return (
     <section className="connection-panel" aria-label="Teslemetry connection">

@@ -31,6 +31,7 @@ export function Dashboard({ state, meter, openSettings, startDemo }: {
         <button className="primary" onClick={openSettings}>Set up live meter</button>
         <button onClick={startDemo}>Try simulation</button>
       </div>
+      <Connection state={state} meter={meter} openSettings={openSettings} />
     </section>
   )
 
@@ -60,7 +61,6 @@ export function Dashboard({ state, meter, openSettings, startDemo }: {
       <header className="dash-line">
         <div>
           <h1>{demo ? 'Model Y · Simulation' : settings.vehicleName || (settings.vin ? 'Tesla · ' + settings.vin.slice(-4) : 'Tesla')}</h1>
-          {demo && <div className="connection demo"><i />Simulation</div>}
         </div>
         <div className="last-update">
           <span>{demo ? 'Last demo update' : 'Last live reading'}</span>
@@ -70,7 +70,7 @@ export function Dashboard({ state, meter, openSettings, startDemo }: {
         </div>
       </header>
 
-      {!demo && <Connection state={state} meter={meter} openSettings={openSettings} />}
+      <Connection state={state} meter={meter} openSettings={openSettings} />
 
       <div className="meter-layout">
         <div className="hero">

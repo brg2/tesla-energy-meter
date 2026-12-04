@@ -24,7 +24,7 @@ Once the provider permits the origin:
 3. In the console’s vehicle **Telemetry Configuration**, enable the fields below at a cadence the console accepts. Confirm the configuration has synced. Prefer frequent, regular power samples where the vehicle and plan permit. A slow or threshold-suppressed power stream may yield partial coverage.
 4. Enter the restricted token in the app. Use **Find vehicles** or enter the VIN directly. Save your electricity rate and select your vehicle. The app waits for telemetry as the vehicle comes online on its own.
 
-On **Meter**, open **Connection details** to see whether the token is loaded, Teslemetry accepted the stream, and key trip fields arrived. The green **Receiving live vehicle data** status requires a recent, valid vehicle reading. A connected stream can still be waiting for the vehicle or for its configured fields. Use **Retry connection** for a failed connection or **Browser test** to check cross-origin access with a dummy token.
+On **Meter**, open **Connection details** to see whether the token is loaded, Teslemetry accepted the stream, and key trip fields arrived. The panel is available during setup and Simulation as well. The green **Receiving live vehicle data** status requires a recent, valid vehicle reading. A connected stream can still be waiting for the vehicle or for its configured fields. Use **Retry connection** for a failed connection or **Browser test** to check cross-origin access with a dummy token.
 
 ## Telemetry and trip boundaries
 
