@@ -1,0 +1,16 @@
+{
+  "id": "./",
+  "name": "Tesla Energy Meter",
+  "short_name": "Energy Meter",
+  "description": "Estimated charging cost and battery energy for your Tesla trips.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#000000",
+  "theme_color": "#000000",
+  "icons": [
+    { "src": "./icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "./icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}

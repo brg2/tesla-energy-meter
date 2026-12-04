@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; connect-src https://api.teslemetry.com https://na.teslemetry.com https://eu.teslemetry.com; base-uri 'none'; form-action 'none'">
+<title>Teslemetry browser connectivity</title>
+<main>
+  <h1>Teslemetry browser connectivity</h1>
+  <p>This test uses a dummy token and a fictional VIN. HTTP 401 confirms the API response is readable from this page. A browser network error can indicate a blocked CORS preflight.</p>
+  <button type="button" id="probe">Run browser test</button>
+  <pre aria-live="polite" id="result"></pre>
+</main>
+<script type="module" src="./connectivity.js"></script>
+</html>

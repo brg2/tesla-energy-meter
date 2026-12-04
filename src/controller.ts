@@ -1,0 +1,310 @@
+import { createDemo } from './demo.ts'
+import { defaultSettings, demoPricing } from './model.ts'
+import type { Pricing, Sample, Settings, Tracker, Trip } from './model.ts'
+import { openStorage } from './storage.ts'
+import type { LocalStorage } from './storage.ts'
+import { connectLive, readCachedGear, statusText } from './telemetry.ts'
+import type { StreamStatus, VehicleState } from './telemetry.ts'
+import {
+  emptyTracker, endUnobserved, interrupt, recordSample, resetTrip, restoreContinuity, TELEMETRY_STALE_MS,
+} from './trips.ts'
+
+interface ViewState {
+  ready: boolean
+  busy: boolean
+  settings: Settings
+  tracker: Tracker
+  trips: Trip[]
+  hasToken: boolean
+  remembersToken: boolean
+  online: boolean
+  tabLocked: boolean
+  storageError: string
+  transport: StreamStatus | 'idle'
+  vehicleState?: VehicleState
+  lastReceipt?: number
+  now: number
+}
+
+export class MeterController {
+  private state: ViewState = {
+    ready: false, busy: false, settings: defaultSettings, tracker: emptyTracker(), trips: [],
+    hasToken: false, remembersToken: false, online: navigator.onLine, tabLocked: false,
+    storageError: '', transport: 'idle', now: Date.now(),
+  }
+  private listeners = new Set<() => void>()
+  private storage?: LocalStorage
+  private token = ''
+  private key = ''
+  private stream?: AbortController
+  private demo?: ReturnType<typeof createDemo>
+  private demoTimer?: ReturnType<typeof setInterval>
+  private trackerCache = new Map<string, Tracker>()
+  private lastStateAt = 0
+  private sectionEpoch = 0
+
+  constructor() {
+    window.addEventListener('online', this.network)
+    window.addEventListener('offline', this.network)
+    document.addEventListener('visibilitychange', this.visibility)
+    window.addEventListener('pagehide', () => this.pauseLive())
+    window.addEventListener('pageshow', () => {
+      if (!document.hidden && !this.stream) this.startLive()
+    })
+    setInterval(() => {
+      const now = Date.now()
+      if (this.state.settings.mode === 'live' && this.state.tracker.active &&
+          !this.state.tracker.active.awaitingGear && this.state.lastReceipt &&
+          now - this.state.lastReceipt > TELEMETRY_STALE_MS) this.updateTracker(interrupt(this.state.tracker))
+      this.change({ now })
+    }, 1000)
+    void this.initialize()
+  }
+
+  getSnapshot = () => this.state
+  subscribe = (listener: () => void) => {
+    this.listeners.add(listener)
+    return () => { this.listeners.delete(listener) }
+  }
+
+  private change(patch: Partial<ViewState>) {
+    this.state = { ...this.state, ...patch }
+    for (const listener of this.listeners) listener()
+  }
+
+  private async initialize() {
+    if (navigator.locks) {
+      await new Promise<void>(resolve => {
+        void navigator.locks.request('tesla-energy-meter-writer', { ifAvailable: true }, async lock => {
+          if (!lock) this.change({ tabLocked: true })
+          resolve()
+          if (lock) await new Promise<void>(() => {})
+        }).catch(() => resolve())
+      })
+    }
+    try {
+      this.storage = await openStorage()
+      const [settings, token, trips] = await Promise.all([
+        this.storage.readSettings(), this.storage.readToken(), this.storage.readTrips(),
+      ])
+      this.token = token ?? ''
+      this.change({ settings: settings ?? defaultSettings, trips, hasToken: !!token, remembersToken: !!token })
+    } catch {
+      this.storageFailure()
+    }
+    await this.select(this.state.settings)
+    this.change({ ready: true })
+  }
+
+  private storageFailure = () => {
+    this.change({ storageError: 'Local storage is unavailable. Recent changes may be lost when this page closes.' })
+  }
+
+  private pricing(settings = this.state.settings): Pricing {
+    const from = settings.mode === 'demo'
+      ? { ...settings, rate: settings.rate ?? demoPricing.rate, gasoline: settings.gasoline ?? demoPricing.gasoline, mpg: settings.mpg ?? demoPricing.mpg }
+      : settings
+    const { rate, efficiency, timeRates, gasoline, mpg, timeZone } = from
+    return { rate, efficiency, timeRates, gasoline, mpg, timeZone }
+  }
+
+  private updateTracker(next: Tracker) {
+    if (next === this.state.tracker || !this.key) return
+    const prior = this.state.tracker.lastTrip
+    const finished = next.lastTrip && (next.lastTrip.id !== prior?.id || next.lastTrip.distance !== prior.distance)
+      ? next.lastTrip : undefined
+    const trips = finished ? [finished, ...this.state.trips.filter(trip => trip.id !== finished.id)] : this.state.trips
+    this.trackerCache.set(this.key, next)
+    if (!this.state.tabLocked) void this.storage?.saveTracker(this.key, next, finished).catch(this.storageFailure)
+    this.change({ tracker: next, trips })
+  }
+
+  private received(sample: Sample) {
+    const { settings, tracker, tabLocked } = this.state
+    if (tabLocked || settings.mode === 'setup') return
+    const next = recordSample(tracker, sample, settings.mode, this.key, this.pricing())
+    if (next !== tracker) {
+      this.change({ lastReceipt: Date.now(), now: Date.now() })
+      this.updateTracker(next)
+    }
+  }
+
+  private closeStream() {
+    this.stream?.abort()
+    this.stream = undefined
+  }
+
+  private pauseLive() {
+    this.closeStream()
+    if (this.state.settings.mode === 'live' && this.key) {
+      this.updateTracker(interrupt(this.state.tracker))
+      this.change({ transport: 'idle', lastReceipt: undefined, vehicleState: undefined })
+    }
+  }
+
+  private network = () => {
+    this.change({ online: navigator.onLine })
+    if (this.state.settings.mode !== 'live') return
+    if (navigator.onLine && !document.hidden) this.startLive()
+    else this.pauseLive()
+  }
+
+  private visibility = () => {
+    if (this.state.settings.mode === 'demo') {
+      if (document.hidden) this.stopDemoTimer()
+      else if (this.demo && !this.demoTimer) this.startDemoTimer()
+      return
+    }
+    if (document.hidden) this.pauseLive()
+    else this.startLive()
+  }
+
+  private startLive() {
+    const { settings, online, tabLocked, busy } = this.state
+    if (settings.mode !== 'live' || !settings.vin || !this.token || !online ||
+        tabLocked || busy || document.hidden || this.stream) return
+
+    const session = new AbortController()
+    this.stream = session
+    this.lastStateAt = 0
+    void connectLive(settings.vin, this.token, session.signal, transport => {
+      if (session.signal.aborted) return
+      if (transport !== 'connecting' && transport !== 'connected') {
+        this.updateTracker(interrupt(this.state.tracker))
+        this.change({ vehicleState: undefined, lastReceipt: undefined })
+      }
+      this.change({ transport })
+    }, event => {
+      if ('sample' in event) {
+        if (Date.now() - event.sample.at > TELEMETRY_STALE_MS) return
+        this.change({ vehicleState: 'online' })
+        this.lastStateAt = Math.max(this.lastStateAt, event.sample.at)
+        this.received(event.sample)
+        return
+      }
+      if (event.at < this.lastStateAt) return
+      this.lastStateAt = event.at
+      this.change({ vehicleState: event.state })
+      if (event.state !== 'online' && !event.cached) this.updateTracker(endUnobserved(this.state.tracker))
+    }, async signal => {
+      if (!this.state.tracker.active?.awaitingGear) return
+      const gear = await readCachedGear(settings.vin, this.token, signal)
+      if (gear && !signal.aborted) this.updateTracker(restoreContinuity(this.state.tracker, gear, Date.now()))
+    }).finally(() => {
+      if (session === this.stream) this.stream = undefined
+    })
+  }
+
+  private stopDemoTimer() {
+    if (this.demoTimer) clearInterval(this.demoTimer)
+    this.demoTimer = undefined
+  }
+
+  private startDemoTimer() {
+    if (document.hidden) return
+    this.demoTimer = setInterval(() => {
+      if (this.demo) this.received(this.demo.frame(Date.now()))
+    }, 1000)
+  }
+
+  private async select(settings: Settings) {
+    const epoch = ++this.sectionEpoch
+    const key = settings.mode === 'demo' ? 'demo' : settings.mode === 'live' && settings.vin ? 'live:' + settings.vin : ''
+    this.pauseLive()
+    this.stopDemoTimer()
+    this.demo = undefined
+    this.key = ''
+    this.change({ settings, tracker: emptyTracker(), transport: 'idle', vehicleState: undefined, lastReceipt: undefined, busy: true })
+    const tracker = key ? this.trackerCache.get(key) ??
+      await this.storage?.readTracker(key).catch(() => { this.storageFailure(); return undefined }) : undefined
+    if (epoch !== this.sectionEpoch) return
+    this.key = key
+    this.change({ tracker: tracker ?? emptyTracker(), busy: false })
+    if (settings.mode === 'demo' && !this.state.tabLocked) {
+      if (tracker?.active && Date.now() - tracker.active.observedAt > 3_000) {
+        this.updateTracker(endUnobserved(tracker))
+      }
+      this.demo = createDemo(this.state.tracker.readings, !!this.state.tracker.active)
+      this.received(this.demo.frame(Date.now()))
+      this.startDemoTimer()
+    }
+    if (settings.mode === 'live') {
+      this.updateTracker(interrupt(this.state.tracker))
+      this.startLive()
+    }
+  }
+
+  async saveSettings(settings: Settings, token: string | null, remember: boolean) {
+    if (this.state.tabLocked || this.state.busy) return
+    const before = this.state.settings
+    if (token !== null) this.token = token
+    const hasToken = !!this.token
+    this.change({ hasToken, remembersToken: hasToken && remember })
+    void this.storage?.saveSettings(settings, hasToken && remember ? this.token : '').catch(this.storageFailure)
+    if (before.mode !== settings.mode || before.vin !== settings.vin) {
+      await this.select(settings)
+    } else {
+      this.change({ settings })
+      if (token !== null && settings.mode === 'live') {
+        this.pauseLive()
+        this.startLive()
+      }
+    }
+  }
+
+  async removeToken() {
+    await this.saveSettings(this.state.settings, '', false)
+  }
+
+  async erase() {
+    if (this.state.tabLocked || this.state.busy) return
+    this.pauseLive()
+    this.stopDemoTimer()
+    this.demo = undefined
+    this.token = ''
+    this.key = ''
+    this.trackerCache.clear()
+    this.change({
+      busy: true, settings: defaultSettings, tracker: emptyTracker(), trips: [], hasToken: false,
+      remembersToken: false, transport: 'idle', vehicleState: undefined, lastReceipt: undefined,
+    })
+    try {
+      await this.storage?.clear()
+    } catch {
+      this.storageFailure()
+    } finally {
+      this.change({ busy: false })
+    }
+  }
+
+  toggleDemo() {
+    if (!this.demo || this.state.busy) return
+    this.received(this.demo.setDriving(!this.state.tracker.active, Math.max(Date.now(), (this.state.tracker.lastAt ?? 0) + 1)))
+  }
+
+  reset() {
+    if (this.state.tabLocked || this.state.busy) return
+    this.updateTracker(resetTrip(this.state.tracker, Date.now(), this.pricing()))
+  }
+}
+
+export function liveStatus(state: ViewState) {
+  if (state.tabLocked) return { label: 'Open in another tab', tone: 'quiet' }
+  if (state.settings.mode === 'demo') return { label: 'Simulation', tone: 'demo' }
+  if (!state.online) return { label: 'Phone offline', tone: 'warn' }
+  if (!state.hasToken) return { label: 'Token required', tone: 'quiet' }
+  if (!state.settings.vin) return { label: 'Select a vehicle', tone: 'quiet' }
+  if (state.transport === 'connected') {
+    if (state.vehicleState === 'asleep') return { label: 'Vehicle asleep', tone: 'quiet' }
+    if (state.vehicleState === 'offline') return { label: 'Vehicle offline', tone: 'warn' }
+    if (state.lastReceipt && state.now - state.lastReceipt > TELEMETRY_STALE_MS) {
+      return { label: 'Telemetry is stale', tone: 'warn' }
+    }
+    if (state.lastReceipt) return { label: 'Live telemetry', tone: 'good' }
+  }
+  return {
+    label: state.transport === 'idle' ? 'Disconnected' :
+      state.transport === 'blocked' ? 'Browser connection blocked' : statusText[state.transport],
+    tone: state.transport === 'connected' || state.transport === 'idle' ? 'quiet' : 'warn',
+  }
+}
