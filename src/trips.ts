@@ -47,7 +47,8 @@ export function packPower(readings: Readings, now: number): Meter | undefined {
   if (!current || current.value === null || !voltage || voltage.value === null ||
       voltage.value <= 0 || now - current.at > POWER_GAP_MS ||
       Math.abs(voltage.at - current.at) > VOLTAGE_AGE_MS) return
-  return { value: current.value * voltage.value / 1000, at: current.at }
+  const value = current.value * voltage.value / 1000
+  if (Number.isFinite(value)) return { value, at: current.at }
 }
 
 // Divide the trapezoid at zero so discharge and regeneration stay separate.

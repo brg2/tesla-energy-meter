@@ -81,3 +81,27 @@ test('gap lookup uses the documented timestamped Gear field only', async t => {
   })
   assert.deepEqual(await readCachedGear(vin, 'dummy-token', new AbortController().signal), { at: now, value: 'D' })
 })
+
+test('an ended SSE stream reconnects and abort cancels the pending retry', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let attempts = 0
+  t.mock.method(globalThis, 'fetch', () => {
+    attempts++
+    return Promise.resolve(new Response(': heartbeat\n\n', {
+      headers: { 'Content-Type': 'text/event-stream' },
+    }))
+  })
+  const statuses: string[] = []
+  const stop = new AbortController()
+  const running = connectLive(vin, 'dummy-token', stop.signal, status => statuses.push(status), () => assert.fail())
+  await new Promise<void>(resolve => setImmediate(resolve))
+  assert.deepEqual(statuses, ['connecting', 'connected', 'reconnecting'])
+  assert.equal(attempts, 1)
+  t.mock.timers.tick(2000)
+  await new Promise<void>(resolve => setImmediate(resolve))
+  assert.equal(attempts, 2)
+  stop.abort()
+  await running
+  t.mock.timers.tick(60_000)
+  assert.equal(attempts, 2)
+})

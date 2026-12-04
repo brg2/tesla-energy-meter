@@ -6,6 +6,7 @@ const files = (await readdir('dist', { recursive: true, withFileTypes: true }))
   .map(file => file.parentPath.slice('dist'.length) + '/' + file.name)
   .sort()
 const hash = createHash('sha256')
+hash.update(await readFile(new URL(import.meta.url)))
 for (const path of files) {
   hash.update(path)
   hash.update(await readFile('dist' + path))

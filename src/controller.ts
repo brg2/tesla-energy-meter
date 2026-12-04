@@ -240,7 +240,7 @@ export class MeterController {
     if (token !== null) this.token = token
     const hasToken = !!this.token
     this.change({ hasToken, remembersToken: hasToken && remember })
-    void this.storage?.saveSettings(settings, hasToken && remember ? this.token : '').catch(this.storageFailure)
+    const saving = this.storage?.saveSettings(settings, hasToken && remember ? this.token : '').catch(this.storageFailure)
     if (before.mode !== settings.mode || before.vin !== settings.vin) {
       await this.select(settings)
     } else {
@@ -250,6 +250,7 @@ export class MeterController {
         this.startLive()
       }
     }
+    await saving
   }
 
   async removeToken() {
