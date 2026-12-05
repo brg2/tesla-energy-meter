@@ -36,6 +36,13 @@ function asObject(value: unknown): Record<string, unknown> | undefined {
     ? value as Record<string, unknown> : undefined
 }
 
+function meterNumber(value: unknown): number | undefined {
+  // Teslemetry frames can encode a numeric measurement as a decimal string.
+  const numeric = typeof value === 'string' && /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(value)
+    ? Number(value) : value
+  return typeof numeric === 'number' && Number.isFinite(numeric) ? numeric : undefined
+}
+
 export function parseLiveEvent(input: string, vin: string, now = Date.now()): LiveEvent | undefined {
   let raw: Record<string, unknown> | undefined
   try { raw = asObject(JSON.parse(input)) } catch { return }
@@ -55,8 +62,8 @@ export function parseLiveEvent(input: string, vin: string, now = Date.now()): Li
   }
   for (const [wire, field] of Object.entries(numericSignals)) {
     if (!Object.hasOwn(data, wire)) continue
-    const value = data[wire]
-    fields[field] = typeof value === 'number' && Number.isFinite(value) &&
+    const value = meterNumber(data[wire])
+    fields[field] = value !== undefined &&
       (field === 'current' || value >= 0) && (field !== 'soc' || value <= 100) ? value : null
   }
   return Object.keys(fields).length ? { sample: { at, fields } } : undefined
