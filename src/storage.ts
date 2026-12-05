@@ -1,4 +1,4 @@
-import type { Settings, Tracker, Trip } from './model.ts'
+import type { Energy, Settings, Tracker, Trip } from './model.ts'
 
 const database = 'tesla-energy-meter-v1'
 
@@ -16,9 +16,55 @@ function completion(transaction: IDBTransaction) {
   })
 }
 
+function reversePowerEnergy(energy: Energy): Energy {
+  return {
+    used: energy.regen, regen: energy.used,
+    usedIntervals: energy.regenIntervals, regenIntervals: energy.usedIntervals,
+    lastUsedAt: energy.lastRegenAt, lastRegenAt: energy.lastUsedAt,
+    cost: energy.cost === null ? null : -energy.cost,
+  }
+}
+
+function correctStoredPower(transaction: IDBTransaction) {
+  const trips = transaction.objectStore('trips').openCursor()
+  trips.onsuccess = () => {
+    const cursor = trips.result
+    if (!cursor) return
+    const trip: Trip = cursor.value
+    if (trip.source === 'live' && trip.method === 'power') {
+      trip.energy = reversePowerEnergy(trip.energy)
+      cursor.update(trip)
+    }
+    cursor.continue()
+  }
+  const trackers = transaction.objectStore('trackers').openCursor()
+  trackers.onsuccess = () => {
+    const cursor = trackers.result
+    if (!cursor) return
+    if (String(cursor.key).startsWith('live:')) {
+      const tracker: Tracker = cursor.value
+      const current = tracker.readings.current
+      if (current && current.value !== null) current.value = -current.value
+      const active = tracker.active
+      if (active) {
+        active.powerEnergy = reversePowerEnergy(active.powerEnergy)
+        if (active.method === 'power') active.energy = active.powerEnergy
+        if (active.meters.power) active.meters.power.value = -active.meters.power.value
+      }
+      if (tracker.lastTrip?.method === 'power') tracker.lastTrip.energy = reversePowerEnergy(tracker.lastTrip.energy)
+      cursor.update(tracker)
+    }
+    cursor.continue()
+  }
+}
+
 export async function openStorage() {
-  const request = indexedDB.open(database, 1)
-  request.onupgradeneeded = () => {
+  const request = indexedDB.open(database, 2)
+  request.onupgradeneeded = event => {
+    if (event.oldVersion === 1) {
+      correctStoredPower(request.transaction!)
+      return
+    }
     const db = request.result
     db.createObjectStore('settings')
     db.createObjectStore('trackers')

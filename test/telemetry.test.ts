@@ -24,17 +24,17 @@ test('valid source values use the provider timestamp and preserve null vs. absen
     Gear: 'ShiftStateR', PackCurrent: -14.2, PackVoltage: 400, LifetimeEnergyUsed: 51,
     BatteryLevel: 74, EnergyRemaining: 41, Odometer: 33, LifetimeEnergyGainedRegen: null, Location: [1, 2],
   } }), vin, now), {
-    sample: { at: now, fields: { gear: 'R', current: -14.2, voltage: 400, used: 51, soc: 74, remaining: 41, odometer: 33, regen: null } },
+    sample: { at: now, fields: { gear: 'R', current: 14.2, voltage: 400, used: 51, soc: 74, remaining: 41, odometer: 33, regen: null } },
   })
   assert.deepEqual(parseLiveEvent(event({ data: { Gear: 'ShiftStateInvalid', BatteryLevel: '75' } }), vin, now),
     { sample: { at: now, fields: { gear: null, soc: 75 } } })
   assert.deepEqual(parseLiveEvent(event({ state: 'asleep', isCache: true }), vin, now), { at: now, state: 'asleep', cached: true })
 })
 
-test('decimal wire readings retain precision and regen sign without coercing invalid readings to zero', () => {
+test('decimal wire readings retain precision and normalize pack-current direction without coercing invalid readings to zero', () => {
   assert.deepEqual(parseLiveEvent(event({ data: {
     Odometer: '12345.67', PackVoltage: '3.9e2', PackCurrent: '-12.25', LifetimeEnergyGainedRegen: '0',
-  } }), vin, now), { sample: { at: now, fields: { odometer: 12345.67, voltage: 390, current: -12.25, regen: 0 } } })
+  } }), vin, now), { sample: { at: now, fields: { odometer: 12345.67, voltage: 390, current: 12.25, regen: 0 } } })
   for (const value of ['', ' ', '0x40', '12 kW', '1e400', true, null, {}, '101', '-1']) {
     assert.deepEqual(parseLiveEvent(event({ data: { BatteryLevel: value } }), vin, now),
       { sample: { at: now, fields: { soc: null } } })

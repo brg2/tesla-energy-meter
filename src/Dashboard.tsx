@@ -39,6 +39,10 @@ export function Dashboard({ state, meter, openSettings, startDemo }: {
   const activelyReceiving = demo || hasFreshLiveReading(state)
   const lastReading = demo ? tracker.lastAt : state.lastSeenLiveAt
   const power = activelyReceiving ? packPower(tracker.readings, now)?.value : undefined
+  const returningPower = power !== undefined && power < 0
+  const powerLabel = returningPower
+    ? (tracker.active ? 'Regenerative power' : 'Power into battery')
+    : power !== undefined && power > 0 ? 'Battery discharge' : 'Battery power'
   const distance = trip?.distance == null ? null : distanceIn(trip.distance, settings.units)
   const knownEnergy = !!trip && hasEnergy(trip)
   const net = knownEnergy ? trip.energy.used - trip.energy.regen : null
@@ -83,8 +87,8 @@ export function Dashboard({ state, meter, openSettings, startDemo }: {
             {paused && <span className="partial">Recording paused</span>}
           </p>
           <dl className="hero-detail">
-            <Metric label={power !== undefined && power < 0 ? 'Regenerative power' : 'Battery power'}
-              value={power === undefined ? '—' : decimal(Math.abs(power), 1)} unit="kW" green={power !== undefined && power < 0} />
+            <Metric label={powerLabel}
+              value={power === undefined ? '—' : decimal(Math.abs(power), 1)} unit="kW" green={returningPower} />
             <Metric label="Trip duration" value={elapsed === null ? '—' : duration(elapsed)} />
           </dl>
           {demo && <button className="demo-action" onClick={() => meter.toggleDemo()} disabled={state.tabLocked}>

@@ -63,8 +63,14 @@ export function parseLiveEvent(input: string, vin: string, now = Date.now()): Li
   for (const [wire, field] of Object.entries(numericSignals)) {
     if (!Object.hasOwn(data, wire)) continue
     const value = meterNumber(data[wire])
+    // The meter uses discharge-positive current internally. The Model Y reports
+    // negative pack current under load and positive current flowing into the pack.
+    if (field === 'current') {
+      fields.current = value === undefined ? null : -value
+      continue
+    }
     fields[field] = value !== undefined &&
-      (field === 'current' || value >= 0) && (field !== 'soc' || value <= 100) ? value : null
+      value >= 0 && (field !== 'soc' || value <= 100) ? value : null
   }
   return Object.keys(fields).length ? { sample: { at, fields } } : undefined
 }

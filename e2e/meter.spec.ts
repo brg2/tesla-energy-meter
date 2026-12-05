@@ -16,7 +16,7 @@ const relayOrigin = normalizeNgrokOrigin(process.env.VITE_TESLA_METER_NGROK_URL)
 
 async function savedCredential(page: Page) {
   return page.evaluate(() => new Promise<unknown>((resolve, reject) => {
-    const opening = indexedDB.open('tesla-energy-meter-v1', 1)
+    const opening = indexedDB.open('tesla-energy-meter-v1')
     opening.onerror = () => reject(opening.error)
     opening.onsuccess = () => {
       const db = opening.result
@@ -150,6 +150,8 @@ test.describe('teslemetry fixtures', () => {
 
     await page.goto('/')
     await page.getByRole('button', { name: 'Set up live meter' }).click()
+    await page.getByLabel('Electricity USD / kWh').fill('0.50')
+    await page.getByLabel('Charging efficiency').fill('100')
     await page.getByLabel('Vehicle VIN').fill(vin)
     await page.getByLabel('Access token', { exact: true }).fill(fakeToken)
     await page.getByText('I created a token with only Vehicle data enabled.').click()
@@ -181,6 +183,21 @@ test.describe('teslemetry fixtures', () => {
     await expect(panel.getByText('One of two fields received')).toBeVisible()
     const reading = page.locator('.last-update time')
     await expect(reading).toHaveAttribute('datetime', /T/)
+    await page.clock.runFor(1000)
+    await send({ vin, data: { Gear: 'ShiftStateD', PackCurrent: '-90', PackVoltage: 400 } })
+    await expect(page.getByText('Battery discharge')).toBeVisible()
+    await page.clock.runFor(10_000)
+    await send({ vin, data: { PackCurrent: -90, PackVoltage: 400 } })
+    await expect(page.getByTestId('trip-cost')).toHaveText('$0.05')
+    await page.clock.runFor(1000)
+    await send({ vin, data: { PackCurrent: 90, PackVoltage: 400 } })
+    await expect(page.getByText('Regenerative power')).toBeVisible()
+    await page.clock.runFor(4000)
+    await send({ vin, data: { PackCurrent: 90, PackVoltage: 400 } })
+    await expect(page.getByTestId('trip-cost')).toHaveText('$0.03')
+    await page.clock.runFor(1000)
+    await send({ vin, data: { Gear: 'ShiftStateP' } })
+    await expect(page.getByText('Power into battery')).toBeVisible()
     await page.clock.fastForward(76_000)
     await expect(status).toHaveText('Stream open · readings stale')
     await expect(reading).toHaveAttribute('datetime', /T/)
@@ -329,4 +346,54 @@ test.describe('teslemetry fixtures', () => {
     await page.reload()
     await expect(page.getByRole('heading', { name: 'What does this drive cost?' })).toBeVisible()
   })
+})
+
+test('v1 power history and interrupted live trackers use the corrected sign exactly once', async ({ page }) => {
+  await page.goto('/connectivity.html')
+  await page.evaluate(() => new Promise<void>((resolve, reject) => {
+    const request = indexedDB.open('tesla-energy-meter-v1', 1)
+    request.onupgradeneeded = () => {
+      const db = request.result
+      db.createObjectStore('settings')
+      db.createObjectStore('credentials')
+      const trips = db.createObjectStore('trips', { keyPath: 'id' })
+      const trackers = db.createObjectStore('trackers')
+      const energy = { used: 0, regen: 0.018, cost: -0.0036, usedIntervals: 2, regenIntervals: 3, lastUsedAt: 1, lastRegenAt: 2 }
+      const trip = { id: 'one', method: 'power', source: 'live', energy }
+      trips.put(trip)
+      trips.put({ ...trip, id: 'two', method: 'counters' })
+      trips.put({ ...trip, id: 'three', source: 'demo' })
+      trackers.put({ readings: { current: { at: 1, value: -3 } }, lastTrip: trip,
+        active: { ...trip, powerEnergy: energy, meters: { power: { at: 2, value: -1.1 } } } }, 'live:test')
+    }
+    request.onerror = () => reject(request.error)
+    request.onsuccess = () => { request.result.close(); resolve() }
+  }))
+  for (let visit = 0; visit < 2; visit++) {
+    await page.goto('/')
+    await expect(page.getByRole('button', { name: 'Set up live meter' })).toBeVisible()
+    const data = await page.evaluate(() => new Promise<Record<string, number>>((resolve, reject) => {
+      const open = indexedDB.open('tesla-energy-meter-v1')
+      open.onerror = () => reject(open.error)
+      open.onsuccess = () => {
+        const db = open.result
+        const tx = db.transaction(['trips', 'trackers'])
+        const trips = tx.objectStore('trips').getAll()
+        const stored = tx.objectStore('trackers').get('live:test')
+        tx.oncomplete = () => {
+          db.close()
+          const [power, demo, counter] = trips.result
+          const { readings, active, lastTrip } = stored.result
+          resolve({ cost: power.energy.cost, used: power.energy.used, regen: power.energy.regen,
+            intervals: power.energy.usedIntervals, lastUsed: power.energy.lastUsedAt,
+            demoCost: demo.energy.cost, counterCost: counter.energy.cost,
+            current: readings.current.value, baseline: active.meters.power.value,
+            activeCost: active.energy.cost, powerCost: active.powerEnergy.cost, lastCost: lastTrip.energy.cost })
+        }
+      }
+    }))
+    expect(data).toEqual({ cost: 0.0036, used: 0.018, regen: 0, intervals: 3, lastUsed: 2,
+      demoCost: -0.0036, counterCost: -0.0036, current: 3, baseline: 1.1,
+      activeCost: 0.0036, powerCost: 0.0036, lastCost: 0.0036 })
+  }
 })
