@@ -4,7 +4,7 @@ import { defaultSettings, demoPricing } from './model.ts'
 import type { Pricing, Sample, Settings, Signals, Tracker, Trip } from './model.ts'
 import { openStorage } from './storage.ts'
 import type { LocalStorage } from './storage.ts'
-import { connectLive, readCachedGear } from './telemetry.ts'
+import { connectLive, inspectVehicle, readCachedGear } from './telemetry.ts'
 import type { StreamStatus, VehicleState } from './telemetry.ts'
 import {
   emptyTracker, endUnobserved, interrupt, recordSample, resetTrip, restoreContinuity, TELEMETRY_STALE_MS,
@@ -25,6 +25,7 @@ export interface ViewState {
   vehicleState?: VehicleState
   lastLiveReadingAt?: number
   lastSeenLiveAt?: number
+  streamMessages: number
   liveFields: Partial<Record<keyof Signals, 'received' | 'invalid'>>
   now: number
 }
@@ -33,7 +34,7 @@ export class MeterController {
   private state: ViewState = {
     ready: false, busy: false, settings: defaultSettings, tracker: emptyTracker(), trips: [],
     hasToken: false, remembersToken: false, online: navigator.onLine, tabLocked: false,
-    storageError: '', transport: 'idle', liveFields: {}, now: Date.now(),
+    storageError: '', transport: 'idle', liveFields: {}, streamMessages: 0, now: Date.now(),
   }
   private listeners = new Set<() => void>()
   private storage?: LocalStorage
@@ -191,7 +192,7 @@ export class MeterController {
         this.updateTracker(interrupt(this.state.tracker))
         this.change({ vehicleState: undefined, lastLiveReadingAt: undefined, liveFields: {} })
       }
-      this.change({ transport })
+      this.change(transport === 'connected' ? { transport, streamMessages: 0 } : { transport })
     }, event => {
       if ('sample' in event) {
         if (Date.now() - event.sample.at > TELEMETRY_STALE_MS) return
@@ -205,11 +206,15 @@ export class MeterController {
       this.lastStateAt = event.at
       this.change({ vehicleState: event.state })
       if (event.state !== 'online' && !event.cached) this.updateTracker(endUnobserved(this.state.tracker))
-    }, async signal => {
-      if (!this.state.tracker.active?.awaitingGear) return
-      const gear = await readCachedGear(settings.vin, this.token, signal, endpoint)
-      if (gear && !signal.aborted) this.updateTracker(restoreContinuity(this.state.tracker, gear, Date.now()))
-    }, endpoint).catch(() => {
+    }, {
+      endpoint,
+      onMessage: () => this.change({ streamMessages: this.state.streamMessages + 1 }),
+      onOpen: async signal => {
+        if (!this.state.tracker.active?.awaitingGear) return
+        const gear = await readCachedGear(settings.vin, this.token, signal, endpoint)
+        if (gear && !signal.aborted) this.updateTracker(restoreContinuity(this.state.tracker, gear, Date.now()))
+      },
+    }).catch(() => {
       if (!session.signal.aborted) this.change({ transport: 'blocked', lastLiveReadingAt: undefined, liveFields: {} })
     }).finally(() => {
       if (session === this.stream) this.stream = undefined
@@ -308,6 +313,15 @@ export class MeterController {
     if (!canRetryConnection(this.state)) return
     this.pauseLive()
     this.startLive()
+  }
+
+  checkVehicleSetup(signal: AbortSignal) {
+    const { settings, tabLocked } = this.state
+    const endpoint = endpointFor(settings.connectionRoute)
+    if (tabLocked || !endpoint || !this.token || !settings.vin || settings.mode !== 'live') {
+      throw new Error('Select a vehicle and load a Teslemetry token first.')
+    }
+    return inspectVehicle(settings.vin, this.token, signal, endpoint)
   }
 
   toggleDemo() {

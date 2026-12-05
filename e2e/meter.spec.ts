@@ -173,6 +173,7 @@ test.describe('teslemetry fixtures', () => {
     await send({ vin, data: { Gear: null } })
     await expect(panel.getByText('Invalid value reported')).toBeVisible()
     await expect(status).toHaveText('Stream open · vehicle asleep')
+    await expect(panel.locator('dt').filter({ hasText: 'Stream messages received' }).locator('xpath=following-sibling::dd[1]')).toHaveText('3')
 
     await page.clock.runFor(100)
     await send({ vin, data: { Gear: 'ShiftStateP', BatteryLevel: 83, PackVoltage: 400, Odometer: 130 } })
@@ -183,6 +184,57 @@ test.describe('teslemetry fixtures', () => {
     await page.clock.fastForward(76_000)
     await expect(status).toHaveText('Stream open · readings stale')
     await expect(reading).toHaveAttribute('datetime', /T/)
+  })
+
+  test('vehicle setup check distinguishes provider configuration, cached fields and live readings', async ({ page }) => {
+    const calls: string[] = []
+    await page.route('https://api.teslemetry.com/**', async route => {
+      const request = route.request()
+      const url = new URL(request.url())
+      const headers = {
+        'Access-Control-Allow-Origin': 'http://localhost:4173',
+        'Access-Control-Allow-Headers': 'authorization',
+        'Access-Control-Allow-Methods': 'GET',
+      }
+      if (request.method() === 'OPTIONS') { await route.fulfill({ status: 204, headers }); return }
+      expect(request.method()).toBe('GET')
+      expect(request.url()).not.toContain(fakeToken)
+      expect(await request.headerValue('authorization')).toBe('Bearer ' + fakeToken)
+
+      if (url.pathname === '/api/metadata') {
+        calls.push(url.pathname)
+        await route.fulfill({ headers, json: { vehicles: { [vin]: { access: true, issue: 'streaming_toggle' } } } })
+      } else if (url.pathname === '/api/config/' + vin) {
+        calls.push(url.pathname)
+        await route.fulfill({ headers, json: { fields: { BatteryLevel: { interval_seconds: 60 }, Location: {} } } })
+      } else if (url.pathname.endsWith('/telemetry')) {
+        calls.push(url.pathname)
+        expect(url.searchParams.get('fields')).toContain('Gear;Odometer;PackCurrent;PackVoltage')
+        expect(url.searchParams.get('fields')).not.toContain('Location')
+        await route.fulfill({
+          headers,
+          json: { response: { vin, data: { BatteryLevel: { value: 75, createdAt: '2026-12-01T12:00:00Z' } } } },
+        })
+      } else {
+        await route.fulfill({ headers, status: 503 })
+      }
+    })
+    await page.goto('/')
+    await page.getByRole('button', { name: 'Set up live meter' }).click()
+    await page.getByLabel('Vehicle VIN').fill(vin)
+    await page.getByLabel('Access token', { exact: true }).fill(fakeToken)
+    await page.getByText('I created a token with only Vehicle data enabled.').click()
+    await page.getByRole('button', { name: 'Save settings' }).click()
+    const connection = page.getByRole('region', { name: 'Teslemetry connection' })
+    await connection.getByText('Connection details', { exact: true }).click()
+    await connection.getByRole('button', { name: 'Check vehicle setup' }).click()
+    await expect(connection.getByText(/Enable Allow Third-Party App Data Streaming/)).toBeVisible()
+    await expect(connection.getByText('BatteryLevel (60 s)', { exact: true })).toBeVisible()
+    await expect(connection.getByText('BatteryLevel', { exact: true })).toBeVisible()
+    await expect(connection.getByText(/In Telemetry Configuration, add Gear/)).toBeVisible()
+    await expect(connection.getByText('Location', { exact: true })).toHaveCount(0)
+    await expect(connection.getByText('Receiving live vehicle data')).toHaveCount(0)
+    expect(calls.sort()).toEqual(['/api/1/vehicles/' + vin + '/telemetry', '/api/config/' + vin, '/api/metadata'])
   })
 
   test('mock provider uses restricted Bearer credentials, read-only SSE and correct net cost', async ({ page }) => {

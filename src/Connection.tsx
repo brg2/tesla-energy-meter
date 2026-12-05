@@ -2,6 +2,7 @@ import { canRetryConnection, hasFreshLiveReading } from './controller.ts'
 import type { MeterController, ViewState } from './controller.ts'
 import { ngrokOrigin } from './endpoint-config.ts'
 import type { Signals } from './model.ts'
+import { VehicleSetup } from './VehicleSetup.tsx'
 
 const transportStates = {
   idle: { label: 'Disconnected', detail: 'Not open', tone: 'warn' },
@@ -52,6 +53,9 @@ function streamHint(state: ViewState) {
   if (state.transport === 'unauthorized') return 'Teslemetry rejected this token. Check it in Teslemetry and enter a valid token in Settings.'
   if (state.transport === 'forbidden') return 'Check that the token has Vehicle data access and covers the selected Tesla.'
   if (state.transport === 'unavailable') return 'Check the VIN and the vehicle’s Fleet Telemetry setup in the Teslemetry console.'
+  if (state.transport === 'connected' && !state.lastLiveReadingAt && state.vehicleState !== 'asleep' && state.vehicleState !== 'offline') {
+    return 'Run Check vehicle setup while parked to see which fields Teslemetry has configured and received.'
+  }
   return ''
 }
 
@@ -69,6 +73,8 @@ export function Connection({ state, meter, openSettings }: {
   const status = displayStatus(state)
   const hint = streamHint(state)
   const useNgrok = state.settings.connectionRoute === 'ngrok'
+  const canCheckSetup = state.settings.mode === 'live' && state.online && !state.tabLocked &&
+    state.hasToken && !!state.settings.vin && (!useNgrok || !!ngrokOrigin)
   const needsSettings = state.settings.mode !== 'live' || !state.hasToken || !state.settings.vin ||
     state.transport === 'unauthorized' || state.transport === 'forbidden' || (useNgrok && !ngrokOrigin)
   return (
@@ -86,6 +92,8 @@ export function Connection({ state, meter, openSettings }: {
           <dd>{useNgrok ? 'Mac Studio via ngrok' : 'Direct Teslemetry'}</dd>
           <dt>Authenticated stream</dt>
           <dd>{transportStates[state.transport].detail}</dd>
+          {state.transport === 'connected' &&
+            <><dt>Stream messages received</dt><dd>{state.streamMessages}</dd></>}
         </dl>
         {state.transport === 'connected' && <div className="trip-signals">
           <p>Trip signals on this connection</p>
@@ -102,6 +110,7 @@ export function Connection({ state, meter, openSettings }: {
           {canRetryConnection(state) && <button type="button" onClick={() => meter.retryConnection()}>Retry connection</button>}
           {!useNgrok && <a href="./connectivity.html" target="_blank" rel="noreferrer">Browser test</a>}
         </div>
+        {canCheckSetup && <VehicleSetup key={String(useNgrok) + state.settings.vin} meter={meter} />}
       </details>
     </section>
   )

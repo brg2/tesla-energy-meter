@@ -10,10 +10,12 @@ on_http_request:
       - >-
         !(
           (req.url.path == '/api/metadata' && req.url.query == '') ||
+          (req.url.path.matches('^/api/config/[A-HJ-NPR-Z0-9]{17}$') && req.url.query == '') ||
           (req.url.path.matches('^/sse/[A-HJ-NPR-Z0-9]{17}$') &&
             req.url.query_params == {'cache': ['true'], 'topics': ['state,data']}) ||
           (req.url.path.matches('^/api/1/vehicles/[A-HJ-NPR-Z0-9]{17}/telemetry$') &&
-            req.url.query_params == {'fields': ['Gear']})
+            (req.url.query_params == {'fields': ['Gear']} ||
+             req.url.query_params == {'fields': ['Gear;Odometer;PackCurrent;PackVoltage;LifetimeEnergyUsed;LifetimeEnergyGainedRegen;BatteryLevel;EnergyRemaining']}))
         )
     actions:
       - type: deny

@@ -26,6 +26,8 @@ Once the provider permits the origin:
 
 On **Meter**, open **Connection details** to see whether the token is loaded, Teslemetry accepted the stream, and key trip fields arrived. The panel is available during setup and Simulation as well. The green **Receiving live vehicle data** status requires a recent, valid vehicle reading. A connected stream can still be waiting for the vehicle or for its configured fields. Use **Retry connection** for a failed connection or **Browser test** to check cross-origin access with a dummy token.
 
+If the stream opens and the meter still waits for a reading, use **Connection details → Check vehicle setup** while parked. It reads the provider’s vehicle status, configured fields and latest cached meter timestamps. The cache is displayed in the diagnostic only. The check issues three read-only requests and does not wake the car or change streaming settings.
+
 ## Optional Mac Studio connection
 
 The GitHub Pages app can connect through the ngrok agent on your Mac Studio while direct browser access is unavailable. The agent forwards the permitted requests to Teslemetry over verified HTTPS. Keep your Mac awake, online and running the agent during drives.
@@ -41,7 +43,7 @@ agent:
   web_addr: 127.0.0.1:4041
 ```
 
-The tracked [ngrok Traffic Policy](ngrok/traffic-policy.yml) handles the Pages preflight and forwards authenticated `GET` requests for vehicle discovery, the selected vehicle’s SSE endpoint, and the cache-only Gear lookup. The policy rejects other routes, methods, and token query parameters. The browser sends the restricted Teslemetry token only in the Authorization header. ngrok terminates the client HTTPS connection and passes the header through, so keep [Traffic Inspector full capture](https://ngrok.com/docs/obs/traffic-inspection/http-requests) disabled for this tunnel. The launcher also disables the agent’s local HTTP inspection.
+The tracked [ngrok Traffic Policy](ngrok/traffic-policy.yml) handles the Pages preflight and forwards authenticated `GET` requests for vehicle discovery, the selected vehicle’s SSE endpoint, its Teslemetry streaming configuration and cache-only meter field lookups. The policy rejects other routes, methods, and token query parameters. The browser sends the restricted Teslemetry token only in the Authorization header. ngrok terminates the client HTTPS connection and passes the header through, so keep [Traffic Inspector full capture](https://ngrok.com/docs/obs/traffic-inspection/http-requests) disabled for this tunnel. The launcher also disables the agent’s local HTTP inspection.
 
 The Pages build reads the **public tunnel origin** from the repository Actions variable `TESLA_METER_NGROK_URL`. If you change the domain, update that variable and rerun **Test and deploy Pages** on `main`. The build permits connections only to the exact configured ngrok origin and the direct Teslemetry API. For a local build, set `VITE_TESLA_METER_NGROK_URL` to the same origin. The tracked tunnel policy allows the production Pages origin.
 

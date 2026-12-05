@@ -72,7 +72,7 @@ test('Mac route sends Bearer and the ngrok browser header to the configured endp
   })
   const statuses: string[] = []
   await connectLive(vin, 'test-only-token', new AbortController().signal, status => statuses.push(status),
-    () => assert.fail(), undefined, endpoint)
+    () => assert.fail(), { endpoint })
   assert.deepEqual(statuses, ['connecting', 'unauthorized'])
 })
 test('retry policy caps exponential delays and accepts server seconds or HTTP dates', () => {

@@ -8,6 +8,17 @@ const numericSignals = {
   PackVoltage: 'voltage', PackCurrent: 'current', Odometer: 'odometer', LifetimeEnergyUsed: 'used',
   LifetimeEnergyGainedRegen: 'regen', BatteryLevel: 'soc', EnergyRemaining: 'remaining',
 } as const
+const meterFields = ['Gear', 'Odometer', 'PackCurrent', 'PackVoltage', 'LifetimeEnergyUsed',
+  'LifetimeEnergyGainedRegen', 'BatteryLevel', 'EnergyRemaining'] as const
+
+type MeterField = typeof meterFields[number]
+type Diagnostic<T> = { value: T } | { error: string }
+
+export interface VehicleDiagnostics {
+  vehicle: Diagnostic<string>
+  configured: Diagnostic<{ name: MeterField; seconds?: number }[]>
+  cached: Diagnostic<{ fields: MeterField[]; latestAt?: number }>
+}
 
 export interface Vehicle {
   vin: string
@@ -124,6 +135,74 @@ export async function readCachedGear(vin: string, token: string, signal: AbortSi
   }
 }
 
+async function diagnose<T>(
+  path: string, token: string, signal: AbortSignal, endpoint: TelemetryEndpoint,
+  parse: (payload: Record<string, unknown>) => T | undefined,
+): Promise<Diagnostic<T>> {
+  try {
+    const response = await fetch(endpoint.origin + path, browserRequest(token, 'application/json', signal, endpoint))
+    if (!response.ok) {
+      await response.body?.cancel()
+      return { error: 'HTTP ' + response.status }
+    }
+    const wrapper = asObject(await response.json().catch(() => null))
+    const payload = asObject(wrapper?.response) ?? wrapper
+    const value = payload ? parse(payload) : undefined
+    return value === undefined ? { error: 'Unexpected response' } : { value }
+  } catch {
+    return { error: 'Request could not be completed' }
+  }
+}
+
+export async function inspectVehicle(
+  vin: string, token: string, signal: AbortSignal, endpoint = directEndpoint,
+): Promise<VehicleDiagnostics> {
+  if (!validVin.test(vin)) throw new Error('Select a valid vehicle first.')
+  const vehiclePath = '/api/1/vehicles/' + vin
+  const limit = AbortSignal.any([signal, AbortSignal.timeout(10_000)])
+  const [vehicle, configured, cached] = await Promise.all([
+    diagnose('/api/metadata', token, limit, endpoint, payload => {
+      const vehicles = asObject(payload.vehicles)
+      if (!vehicles) return
+      const vehicle = asObject(vehicles[vin])
+      if (!vehicle || vehicle.access === false) return 'This token has no access to the selected vehicle.'
+      if (vehicle.issue === 'streaming_toggle') return 'Enable Allow Third-Party App Data Streaming in the Tesla’s Safety settings.'
+      if (vehicle.issue === 'key' || asObject(vehicle.fleet)?.paired === false) return 'Pair the Teslemetry virtual key.'
+      if (vehicle.issue === 'scope' || (Array.isArray(payload.scopes) && !payload.scopes.includes('vehicle_device_data'))) {
+        return 'Teslemetry is missing Vehicle data access.'
+      }
+      if (vehicle.issue === 'no_data') return 'Teslemetry has no Fleet Telemetry status for this vehicle yet.'
+      if (vehicle.polling === true) return 'Teslemetry is using periodic polling for this vehicle.'
+      return 'Teslemetry reported no vehicle setup issue.'
+    }),
+    diagnose('/api/config/' + vin, token, limit, endpoint, payload => {
+      const fields = asObject(payload.fields)
+      if (!fields) return
+      return meterFields.flatMap(name => {
+        if (!Object.hasOwn(fields, name)) return []
+        const interval = asObject(fields[name])?.interval_seconds
+        const seconds = typeof interval === 'number' && Number.isFinite(interval) ? interval : undefined
+        return [{ name, seconds }]
+      })
+    }),
+    diagnose(vehiclePath + '/telemetry?fields=' + encodeURIComponent(meterFields.join(';')), token, limit, endpoint, payload => {
+      if (payload.vin !== vin) return
+      const data = asObject(payload.data)
+      if (!data) return
+      const fields = meterFields.filter(name => {
+        const entry = asObject(data[name])
+        return entry?.value != null
+      })
+      const recent = fields.map(name => {
+        const stamp = asObject(data[name])?.createdAt
+        return typeof stamp === 'string' ? Date.parse(stamp) : NaN
+      }).filter(at => Number.isFinite(at) && at > 0)
+      return { fields, latestAt: recent.length ? Math.max(...recent) : undefined }
+    }),
+  ])
+  return { vehicle, configured, cached }
+}
+
 // SSE records can span chunks, use different line endings, and contain comments.
 export class SseParser {
   private line = ''
@@ -201,9 +280,13 @@ async function wait(ms: number, signal: AbortSignal) {
 export async function connectLive(
   vin: string, token: string, signal: AbortSignal,
   onStatus: (status: StreamStatus) => void, onEvent: (event: LiveEvent) => void,
-  onOpen?: (signal: AbortSignal) => Promise<void>,
-  endpoint: TelemetryEndpoint = directEndpoint,
+  options: {
+    endpoint?: TelemetryEndpoint
+    onOpen?: (signal: AbortSignal) => Promise<void>
+    onMessage?: () => void
+  } = {},
 ) {
+  const { endpoint = directEndpoint, onOpen, onMessage } = options
   if (!validVin.test(vin)) { onStatus('unavailable'); return }
   const url = endpoint.origin + '/sse/' + vin + '?cache=true&topics=state%2Cdata'
   let failures = 0
@@ -230,8 +313,10 @@ export async function connectLive(
         const reader = response.body.getReader()
         const decoder = new TextDecoder()
         const parser = new SseParser(data => {
+          if (signal.aborted) return
+          onMessage?.()
           const event = parseLiveEvent(data, vin)
-          if (event && !signal.aborted) onEvent(event)
+          if (event) onEvent(event)
         }, ms => { serverDelay = ms })
 
         try {
