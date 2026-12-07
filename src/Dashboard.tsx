@@ -56,7 +56,16 @@ export function Dashboard({ state, meter, openSettings, startDemo }: {
   const remaining = tracker.readings.remaining?.value
   let waiting = 'Waiting for a drive'
   if (!demo && !activelyReceiving) waiting = 'Waiting for live vehicle data'
-  else if (!demo && !tracker.readings.gear?.value) waiting = 'Waiting for a Gear reading'
+  else if (!demo && activelyReceiving && !trip) {
+    // Gear is no longer a prerequisite; show a meaningful message when no usable energy signal exists
+    const hasPower = power !== undefined
+    const hasStoredEnergy = tracker.readings.used?.value != null || tracker.readings.regen?.value != null
+    if (hasPower || hasStoredEnergy) {
+      waiting = 'Waiting for usable energy data'
+    } else {
+      waiting = 'Waiting for a drive'
+    }
+  }
   const energySource = demo ? 'Simulated vehicle readings' :
     trip?.method === 'counters' ? 'Energy from vehicle counters' : 'Energy estimated from battery power'
 

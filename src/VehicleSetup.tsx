@@ -25,7 +25,7 @@ function SetupReport({ report }: { report: VehicleDiagnostics }) {
         <dd>{'error' in cached ? 'Unavailable' : cached.value.fields.join(', ') || 'None reported'}</dd>
       </dl>
       {'value' in configured && (!fieldNames.has('Gear') || !hasPower && !hasCounters) &&
-        <p className="connection-hint">In Telemetry Configuration, add Gear and either PackCurrent and PackVoltage or both energy counters. Add Odometer for distance.</p>}
+        <p className="connection-hint">Adding PackCurrent and PackVoltage, or both energy counters, starts recording; Gear is optional (display only). Add Odometer for distance.</p>}
       <div className="connection-actions">
         <a href="https://teslemetry.com/console" target="_blank" rel="noreferrer">Open Teslemetry console</a>
       </div>

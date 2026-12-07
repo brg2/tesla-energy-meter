@@ -2,10 +2,10 @@ import type { ActiveTrip, Energy, Gear, Meter, Pricing, Quality, Readings, Sampl
 import { estimatedCost } from './pricing.ts'
 
 export const POWER_GAP_MS = 15_000
+export const SESSION_START_POWER_KW = 0.1
 const VOLTAGE_AGE_MS = 10_000
 export const TELEMETRY_STALE_MS = 75_000
 const COUNTER_GAP_MS = 180_000
-const RECOVERY_GAP_MS = 120_000
 
 export function emptyTracker(): Tracker {
   return { readings: {} }
@@ -106,7 +106,12 @@ function observePower(trip: ActiveTrip, readings: Readings, at: number) {
   if (previous && previous.at >= at) return
   trip.meters.power = current
   if (!previous) {
-    if (at - trip.startedAt > 2_000) flag(trip.powerQuality, 'energy boundary missed')
+    if (at - trip.startedAt > 2_000) {
+      // A late join (no power ever integrated) missed the start boundary. A mid-session
+      // re-baseline after a bad sample is a gap, not a missed boundary.
+      const noPowerYet = trip.powerEnergy.usedIntervals + trip.powerEnergy.regenIntervals === 0
+      flag(trip.powerQuality, noPowerYet ? 'energy boundary missed' : 'telemetry gap')
+    }
     return
   }
   if (at - previous.at > POWER_GAP_MS) {
@@ -118,20 +123,18 @@ function observePower(trip: ActiveTrip, readings: Readings, at: number) {
 
 function activeEnergy(trip: ActiveTrip) {
   const { used, regen } = trip.meters
-  const initialPair = used && regen && Math.max(used.at, regen.at) - trip.startedAt <= 5_000
-  const counterCoverage = trip.counterEnergy.usedIntervals && trip.counterEnergy.regenIntervals
-  if (used && regen && (initialPair || (!trip.powerEnergy.usedIntervals && !trip.powerEnergy.regenIntervals))) {
-    trip.method = 'counters'
-  }
-  if (trip.method === 'counters' && !counterCoverage && trip.powerEnergy.usedIntervals &&
-      (!used || !regen || trip.updatedAt - trip.startedAt > TELEMETRY_STALE_MS)) {
-    trip.method = 'power'
-  }
+  const pair = !!(used && regen)
+  const counter = pair ? trip.counterEnergy.used + trip.counterEnergy.regen : 0
+  const power = trip.powerEnergy.used + trip.powerEnergy.regen
+  if (pair && counter > 0 && power > counter * 1.1) trip.method = 'power'
+  else if (pair && counter > 0) trip.method = 'counters'
+  else if (power > 0) trip.method = 'power'
+  // else keep current method (quiet session)
   trip.energy = trip.method === 'counters' ? trip.counterEnergy : trip.powerEnergy
 }
 
 export function hasEnergy(trip: Trip) {
-  return trip.energy.usedIntervals > 0 && trip.energy.regenIntervals > 0
+  return trip.energy.used + trip.energy.regen > 0
 }
 
 export function tripQuality(trip: Trip) {
@@ -176,23 +179,6 @@ export function interrupt(state: Tracker): Tracker {
   delete tracker.parkOdometer
   if (tracker.active) {
     tracker.active.awaitingGear = true
-    delete tracker.active.recoveryDeadline
-    delete tracker.active.meters.power
-  }
-  return tracker
-}
-
-export function restoreContinuity(state: Tracker, gear: { at: number; value: Gear }, now: number): Tracker {
-  const trip = state.active
-  if (!trip?.awaitingGear || !trip.gearEvidence || gear.value === 'P' ||
-      now - trip.observedAt > RECOVERY_GAP_MS || gear.at !== trip.gearEvidence.at ||
-      gear.value !== trip.gearEvidence.value) return state
-  const tracker = structuredClone(state)
-  if (tracker.active) {
-    tracker.readings.gear = gear
-    tracker.active.awaitingGear = false
-    tracker.active.recoveryDeadline = trip.observedAt + RECOVERY_GAP_MS
-    flag(tracker.active.quality, 'telemetry gap')
   }
   return tracker
 }
@@ -213,9 +199,16 @@ export function resetTrip(state: Tracker, at: number, pricing: Pricing) {
   }
   const connected = !active.awaitingGear
   finish(tracker, connected ? Math.max(at, active.observedAt) : active.observedAt, !connected)
-  if (connected && tracker.readings.gear?.value && tracker.readings.gear.value !== 'P') {
-    tracker.active = startTrip(Math.max(at, active.observedAt), active.source, active.vehicleKey, pricing, false)
-    tracker.active.gearEvidence = { at: tracker.readings.gear.at, value: tracker.readings.gear.value }
+  // Immediately start a new session when current readings show activity
+  if (connected) {
+    const lastGear = tracker.readings.gear?.value
+    const power = packPower(tracker.readings, at)
+    const hasPower = power && Math.abs(power.value) >= SESSION_START_POWER_KW
+    if (lastGear && lastGear !== 'P') {
+      tracker.active = startTrip(Math.max(at, active.observedAt), active.source, active.vehicleKey, pricing, false)
+    } else if (hasPower) {
+      tracker.active = startTrip(Math.max(at, active.observedAt), active.source, active.vehicleKey, pricing, false)
+    }
   }
   tracker.lastAt = Math.max(tracker.lastAt ?? 0, at)
   return tracker
@@ -236,6 +229,45 @@ function updateParkOdometer(tracker: Tracker, at: number, value: number | null |
     (reason !== 'distance boundary missed' || boundary.hadDistanceGap))
 }
 
+// Private helper: determine whether a sample should start a session (no active trip).
+// Called from recordSample when there is no active trip.
+// Returns a Tracker with an active trip if the sample triggers one, otherwise a Tracker without one.
+function tryStartTrip(state: Tracker, fields: Sample['fields'], previousGear: Gear | null | undefined, at: number, source: Source, key: string, pricing: Pricing): Tracker {
+  const keys = (Object.keys(fields) as (keyof Sample['fields'])[])
+    .filter(name => fields[name] !== undefined && at > (state.readings[name]?.at ?? -1))
+  if (!keys.length) return state
+
+  const tracker = structuredClone(state)
+  tracker.lastAt = at
+  for (const name of keys) {
+    Object.assign(tracker.readings, { [name]: { at, value: fields[name] } })
+  }
+
+  // 1. Gear trigger (D/R/N) — keep existing 'joined late' logic
+  if (fields.gear && fields.gear !== 'P') {
+    delete tracker.parkOdometer
+    const knownPark = previousGear === 'P' && !!state.lastAt &&
+      at - state.lastAt <= TELEMETRY_STALE_MS
+    tracker.active = startTrip(at, source, key, pricing, !knownPark)
+    return tracker
+  }
+
+  // 2. Energy-triggered start (when gear trigger did not fire)
+  const power = packPower(tracker.readings, at)
+  const hasPowerStart = power && Math.abs(power.value) >= SESSION_START_POWER_KW
+  // Counter movement: both a prior reading AND a strictly greater current value
+  const prevUsed = state.readings.used?.value
+  const prevRegen = state.readings.regen?.value
+  const counterMoving = (fields.used !== undefined && fields.used !== null && prevUsed !== undefined && prevUsed !== null && fields.used > prevUsed) ||
+    (fields.regen !== undefined && fields.regen !== null && prevRegen !== undefined && prevRegen !== null && fields.regen > prevRegen)
+
+  if (hasPowerStart || counterMoving) {
+    delete tracker.parkOdometer
+    tracker.active = startTrip(at, source, key, pricing, true) // joinedLate = true for energy-triggered starts
+  }
+  return tracker
+}
+
 export function recordSample(state: Tracker, sample: Sample, source: Source, key: string, pricing: Pricing): Tracker {
   const { at } = sample
   if (!Number.isFinite(at) || at < (state.lastAt ?? 0)) return state
@@ -244,10 +276,8 @@ export function recordSample(state: Tracker, sample: Sample, source: Source, key
   if (!keys.length) return state
 
   const previousGear = state.readings.gear?.value
-  const protectedBySnapshot = at <= (state.active?.recoveryDeadline ?? 0)
   const stale = !!state.lastAt && at - state.lastAt > TELEMETRY_STALE_MS
-  const expiredRecovery = !!state.active?.recoveryDeadline && !protectedBySnapshot
-  const tracker = (stale && !protectedBySnapshot) || expiredRecovery ? interrupt(state) : structuredClone(state)
+  const tracker = (stale && !!state.active) ? interrupt(state) : structuredClone(state)
   tracker.lastAt = at
   const fields: Sample['fields'] = {}
   for (const name of keys) {
@@ -256,38 +286,63 @@ export function recordSample(state: Tracker, sample: Sample, source: Source, key
   }
 
   let trip = tracker.active
-  if (trip && (trip.awaitingGear || fields.gear === null)) {
-    trip.awaitingGear = true
-    if (fields.gear === 'P') {
-      finish(tracker, trip.observedAt, true)
-      return tracker
+  // Handle interrupted sessions: resume on any sample with new fields
+  if (trip && trip.awaitingGear) {
+    // Resume: set awaitingGear = false, flag 'telemetry gap' if at - trip.observedAt > POWER_GAP_MS
+    trip.awaitingGear = false
+    if (at - trip.observedAt > POWER_GAP_MS) {
+      flag(trip.powerQuality, 'telemetry gap')
     }
-    if (!fields.gear) return tracker
-    finish(tracker, trip.observedAt, true)
-    trip = undefined
+    // Don't return — continue processing this sample below
   }
 
-  if (!trip && fields.gear && fields.gear !== 'P') {
-    delete tracker.parkOdometer
-    const knownPark = previousGear === 'P' && !!state.lastAt &&
-      at - state.lastAt <= TELEMETRY_STALE_MS
-    trip = tracker.active = startTrip(at, source, key, pricing, !knownPark)
-  }
+  // If no trip, attempt to start one from this sample
   if (!trip) {
-    updateParkOdometer(tracker, at, fields.odometer)
-    return tracker
+    const started = tryStartTrip(state, fields, previousGear, at, source, key, pricing)
+    if (started.active) {
+      trip = started.active
+      tracker.active = started.active
+    } else {
+      updateParkOdometer(tracker, at, fields.odometer)
+      return tracker
+    }
   }
+  // Continue processing the trip below
   if (at < trip.startedAt) return tracker
-  if (fields.gear && fields.gear !== 'P') trip.gearEvidence = { at, value: fields.gear }
   trip.observedAt = at
   trip.updatedAt = at
-  delete trip.recoveryDeadline
 
   for (const channel of ['odometer', 'used', 'regen'] as const) {
     if (fields[channel] !== undefined) observeNumber(trip, channel, at, fields[channel])
   }
   if (fields.current !== undefined) observePower(trip, tracker.readings, at)
   activeEnergy(trip)
-  if (fields.gear === 'P') finish(tracker, at, false, true)
+
+  // A gear P sample finishes the trip ONLY when source === 'demo'
+  if (source === 'demo' && fields.gear === 'P') {
+    finish(tracker, at, false, true)
+  }
   return tracker
+}
+
+// Start a trip when there is no active trip and the sample has new fields.
+// Evaluate gear trigger first (D/R/N), then energy-triggered starts (pack power ≥ 0.1 kW, or counter moving).
+// This is used by tests and can be called independently of recordSample.
+export function startSession(state: Tracker, sample: Sample, source: Source, key: string, pricing: Pricing): Tracker {
+  const { at } = sample
+  if (!Number.isFinite(at) || at < (state.lastAt ?? 0)) return state
+  const keys = (Object.keys(sample.fields) as (keyof Sample['fields'])[])
+    .filter(name => sample.fields[name] !== undefined && at > (state.readings[name]?.at ?? -1))
+  if (!keys.length) return state
+
+  const previousGear = state.readings.gear?.value
+  const tracker = structuredClone(state)
+  tracker.lastAt = at
+  const fields: Sample['fields'] = {}
+  for (const name of keys) {
+    Object.assign(fields, { [name]: sample.fields[name] })
+    Object.assign(tracker.readings, { [name]: { at, value: sample.fields[name] } })
+  }
+
+  return tryStartTrip(state, fields, previousGear, at, source, key, pricing)
 }

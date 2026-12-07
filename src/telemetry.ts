@@ -129,25 +129,6 @@ export async function discoverVehicles(token: string, signal: AbortSignal, endpo
   })
 }
 
-export async function readCachedGear(vin: string, token: string, signal: AbortSignal, endpoint = directEndpoint) {
-  if (!validVin.test(vin)) return
-  try {
-    const response = await fetch(endpoint.origin + '/api/1/vehicles/' + vin + '/telemetry?fields=Gear',
-      browserRequest(token, 'application/json', AbortSignal.any([signal, AbortSignal.timeout(4_000)]), endpoint))
-    if (!response.ok) { await response.body?.cancel(); return }
-    const wrapper = asObject(await response.json())
-    const metadata = asObject(wrapper?.response)
-    if (metadata?.vin !== vin) return
-    const entry = asObject(asObject(metadata.data)?.Gear)
-    if (typeof entry?.createdAt !== 'string' || typeof entry.value !== 'string' ||
-        !Object.hasOwn(gearValues, entry.value)) return
-    const at = Date.parse(entry.createdAt)
-    if (Number.isFinite(at) && at > 0) return { at, value: gearValues[entry.value] }
-  } catch {
-    // A missing or unavailable snapshot leaves the interruption unresolved.
-  }
-}
-
 async function diagnose<T>(
   path: string, token: string, signal: AbortSignal, endpoint: TelemetryEndpoint,
   parse: (payload: Record<string, unknown>) => T | undefined,

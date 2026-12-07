@@ -103,8 +103,6 @@ export interface ActiveTrip extends Trip {
   powerEnergy: Energy
   awaitingGear: boolean
   observedAt: number
-  gearEvidence?: { at: number; value: Gear }
-  recoveryDeadline?: number
 }
 
 export interface Tracker {

@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { normalizeNgrokOrigin } from '../src/endpoint.ts'
-import { backoff, browserRequest, connectLive, parseLiveEvent, readCachedGear, retryAfter, SseParser } from '../src/telemetry.ts'
+import { backoff, browserRequest, connectLive, parseLiveEvent, retryAfter, SseParser } from '../src/telemetry.ts'
 
 const vin = '5YJYGDEE0MF000000'
 const stamp = '2026-12-01T12:00:01.123456Z'
@@ -107,15 +107,6 @@ test('a rejected token ends the stream and receives a specific safe status', asy
   assert.equal(calls.length, 1)
   assert.ok(calls[0].startsWith('https://api.teslemetry.com/sse/' + vin))
   assert.ok(!calls[0].includes('dummy-token'))
-})
-
-test('gap lookup uses the documented timestamped Gear field only', async t => {
-  t.mock.method(globalThis, 'fetch', (url: string, init: RequestInit) => {
-    assert.equal(url, 'https://api.teslemetry.com/api/1/vehicles/' + vin + '/telemetry?fields=Gear')
-    assert.equal(init.method, 'GET')
-    return Promise.resolve(Response.json({ response: { vin, data: { Gear: { value: 'ShiftStateD', createdAt: stamp } } } }))
-  })
-  assert.deepEqual(await readCachedGear(vin, 'dummy-token', new AbortController().signal), { at: now, value: 'D' })
 })
 
 test('an ended SSE stream reconnects and abort cancels the pending retry', async t => {

@@ -4,10 +4,10 @@ import { defaultSettings, demoPricing } from './model.ts'
 import type { Pricing, Sample, Settings, Signals, Tracker, Trip } from './model.ts'
 import { openStorage } from './storage.ts'
 import type { LocalStorage } from './storage.ts'
-import { connectLive, inspectVehicle, readCachedGear } from './telemetry.ts'
+import { connectLive, inspectVehicle } from './telemetry.ts'
 import type { StreamStatus, VehicleState } from './telemetry.ts'
 import {
-  emptyTracker, endUnobserved, interrupt, recordSample, resetTrip, restoreContinuity, TELEMETRY_STALE_MS,
+  emptyTracker, endUnobserved, interrupt, recordSample, resetTrip, startSession, TELEMETRY_STALE_MS,
 } from './trips.ts'
 
 export interface ViewState {
@@ -209,11 +209,6 @@ export class MeterController {
     }, {
       endpoint,
       onMessage: () => this.change({ streamMessages: this.state.streamMessages + 1 }),
-      onOpen: async signal => {
-        if (!this.state.tracker.active?.awaitingGear) return
-        const gear = await readCachedGear(settings.vin, this.token, signal, endpoint)
-        if (gear && !signal.aborted) this.updateTracker(restoreContinuity(this.state.tracker, gear, Date.now()))
-      },
     }).catch(() => {
       if (!session.signal.aborted) this.change({ transport: 'blocked', lastLiveReadingAt: undefined, liveFields: {} })
     }).finally(() => {
