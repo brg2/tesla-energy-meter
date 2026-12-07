@@ -39,6 +39,8 @@ test('simulated cost and regen update, landscape fits, history persists and CSV 
   await page.getByRole('button', { name: 'Start demo trip' }).click()
   await page.clock.runFor(26_000)
   await expect(page.getByTestId('trip-cost')).not.toHaveText(/\$0\.00|—/)
+  await expect(page.getByTestId('power-gauge')).toBeVisible()
+  await expect(page.getByTestId('battery-indicator')).toBeVisible()
   await expect(page.getByText('Regenerative power')).toBeVisible()
   await page.clock.runFor(4500)
   await expect(page.locator('dl.metric-grid .positive').filter({ hasText: 'Energy recovered' })).toBeVisible()

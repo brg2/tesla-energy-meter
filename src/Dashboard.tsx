@@ -17,6 +17,44 @@ function Metric({ label, value, unit, green }: { label: string; value: ReactNode
   )
 }
 
+const GAUGE_RANGE_KW = 150
+
+function PowerGauge({ power, label }: { power: number | undefined; label: string }) {
+  const charging = power !== undefined && power < 0
+  const discharging = power !== undefined && power > 0
+  const magnitude = power === undefined ? 0 : Math.min(Math.abs(power), GAUGE_RANGE_KW) / GAUGE_RANGE_KW * 50
+  const status = charging ? 'charging' : discharging ? 'discharging' : 'idle'
+  return (
+    <div className="power-gauge" data-testid="power-gauge" role="img"
+      aria-label={power === undefined ? 'Battery power unavailable' :
+        `Battery power ${decimal(Math.abs(power), 1)} kilowatts ${status}`}>
+      <div className="gauge-track">
+        <span className="gauge-center" aria-hidden="true" />
+        {power !== undefined && magnitude > 0 &&
+          <span className={'gauge-fill ' + (charging ? 'charge' : 'discharge')}
+            style={charging ? { right: '50%', width: magnitude + '%' } : { left: '50%', width: magnitude + '%' }} />}
+      </div>
+      <div className="gauge-readout">
+        <strong>{power === undefined ? '—' : decimal(Math.abs(power), 1)}<span className="unit">kW</span></strong>
+        <span className="gauge-label">{label}</span>
+      </div>
+    </div>
+  )
+}
+
+function BatteryIndicator({ soc, remaining }: { soc: number; remaining?: number }) {
+  const level = Math.max(0, Math.min(100, soc))
+  return (
+    <div className="battery" data-testid="battery-indicator">
+      <div className="battery-bar" role="img" aria-label={`Battery charge ${decimal(level, 0)} percent`}>
+        <span className="battery-fill" style={{ width: level + '%' }} />
+      </div>
+      <span className="battery-value">{decimal(level, 0)}<span className="unit">%</span></span>
+      {remaining !== undefined && <span className="battery-remaining">{decimal(remaining, 1)} kWh left</span>}
+    </div>
+  )
+}
+
 export function Dashboard({ state, meter, openSettings, startDemo }: {
   state: State; meter: MeterController; openSettings: () => void; startDemo: () => void
 }) {
@@ -85,7 +123,7 @@ export function Dashboard({ state, meter, openSettings, startDemo }: {
 
       <Connection state={state} meter={meter} openSettings={openSettings} />
 
-      <div className="meter-layout">
+      <div className="cluster">
         <div className="hero">
           <p className="hero-label">{tracker.active ? 'Current trip cost' : trip ? 'Last trip cost' : 'Trip cost'}</p>
           <div className="cost" data-testid="trip-cost">{cost === null ? <><span>$</span>—</> : money(cost)}</div>
@@ -95,11 +133,11 @@ export function Dashboard({ state, meter, openSettings, startDemo }: {
             {quality.length > 0 && <span className="partial">Partial trip</span>}
             {paused && <span className="partial">Recording paused</span>}
           </p>
+          <PowerGauge power={power} label={powerLabel} />
           <dl className="hero-detail">
-            <Metric label={powerLabel}
-              value={power === undefined ? '—' : decimal(Math.abs(power), 1)} unit="kW" green={returningPower} />
             <Metric label="Trip duration" value={elapsed === null ? '—' : duration(elapsed)} />
           </dl>
+          {battery != null && <BatteryIndicator soc={battery} remaining={remaining ?? undefined} />}
           {demo && <button className="demo-action" onClick={() => meter.toggleDemo()} disabled={state.tabLocked}>
             {tracker.active ? 'End demo trip' : 'Start demo trip'}
           </button>}
@@ -118,8 +156,10 @@ export function Dashboard({ state, meter, openSettings, startDemo }: {
             <Metric label="Gasoline trip cost" value={money(gasoline)} />
             <Metric label={savings !== null && savings < 0 ? 'Extra vs. gasoline' : 'Savings vs. gasoline'}
               value={money(savings === null ? null : Math.abs(savings))} green={savings !== null && savings > 0} />
-            <Metric label="State of charge" value={battery == null ? '—' : decimal(battery, 0)} unit="%" />
-            <Metric label="Battery energy left" value={remaining == null ? '—' : decimal(remaining, 1)} unit="kWh" />
+            {battery === undefined && <>
+              <Metric label="State of charge" value={battery == null ? '—' : decimal(battery, 0)} unit="%" />
+              <Metric label="Battery energy left" value={remaining == null ? '—' : decimal(remaining, 1)} unit="kWh" />
+            </>}
           </dl>
           <div className="detail-footer">
             <p>{!trip ? waiting : tracker.active && !knownEnergy ? 'Waiting for usable energy readings' : energySource}
