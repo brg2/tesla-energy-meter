@@ -33,7 +33,7 @@ export function createDemo(readings: Readings, driving = false) {
     return {
       at,
       fields: {
-        gear: isDriving ? 'D' : 'P', odometer, used, regen,
+        gear: isDriving ? 'D' : 'P', odometer, used, regen, speed,
         voltage, current: power * 1000 / voltage,
         soc: Math.max(0, Math.min(100, energy / 58.5 * 100)), remaining: Math.max(0, energy),
       },
@@ -48,7 +48,7 @@ export function createDemo(readings: Readings, driving = false) {
       if (next && !isDriving) { elapsed = 0; power = 0; speed = 0 }
       isDriving = next
       boundary.fields.gear = next ? 'D' : 'P'
-      if (!next) boundary.fields.current = 0
+      if (!next) { boundary.fields.current = 0; boundary.fields.speed = 0 }
       return boundary
     },
   }

@@ -53,6 +53,7 @@ The Pages build reads the **public tunnel origin** from the repository Actions v
 | --- | --- | --- |
 | `Gear` | Display, demo trip boundaries | Display only for live driving. In Simulation mode, trips start at Drive/Reverse/Neutral and end at Park. |
 | `Odometer` | Distance | Native miles. Mileage starts at the first in-trip sample. A monotonic odometer update within 30 seconds after an observed Park can complete the distance. |
+| `VehicleSpeed` | Digital speed readout | Set a 1 second interval and minimum delta 0. Native mph converts to km/h in metric mode. The display clears after 5 seconds without a fresh sample. Cloud delivery can lag. |
 | `PackCurrent`, `PackVoltage` | Instantaneous pack power and fallback for net energy | The meter uses −PackCurrent × PackVoltage ÷ 1,000 for discharge-positive kW, based on the direction observed on this Model Y. Negative meter power means energy returning to the battery. |
 | `LifetimeEnergyUsed` | Cumulative battery discharge | kWh. The field catalog lists Model Y. This lifetime counter can increase while parked, so it is differenced only between in-session observations. |
 | `LifetimeEnergyGainedRegen` | Cumulative energy from regenerative braking | kWh. Tesla documents it and the API lists the field, but the Teslemetry catalog lists no supported models for it. Availability on this Model Y remains unverified. |

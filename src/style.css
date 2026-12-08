@@ -149,7 +149,7 @@ nav button[aria-current] { background: var(--surface); color: #fff; }
 .sweep { transition: stroke-dashoffset .38s ease-out; }
 .hero { text-align: center; }
 .hero-note, .hero-detail dd { justify-content: center; }
-.hero-detail { grid-template-columns: 1fr; }
+.hero-detail dd { font-size: clamp(22px, 6vw, 30px); }
 .battery { margin-top: 14px; display: flex; align-items: center; gap: 10px; }
 .battery-bar {
   position: relative;

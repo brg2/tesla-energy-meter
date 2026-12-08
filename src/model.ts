@@ -6,6 +6,7 @@ export type Units = 'mi' | 'km'
 
 export interface Signals {
   gear: Gear
+  speed: number
   voltage: number
   current: number
   odometer: number

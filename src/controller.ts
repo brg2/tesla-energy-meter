@@ -23,6 +23,7 @@ export interface ViewState {
   storageError: string
   transport: StreamStatus | 'idle'
   vehicleState?: VehicleState
+  speed?: { at: number; mph: number | null }
   lastLiveReadingAt?: number
   lastSeenLiveAt?: number
   streamMessages: number
@@ -126,6 +127,15 @@ export class MeterController {
   private received(sample: Sample) {
     const { settings, tracker, tabLocked } = this.state
     if (tabLocked || settings.mode === 'setup') return
+    // Speed is display-only. It must never start, resume or extend a trip.
+    if (sample.fields.speed !== undefined) {
+      const { speed, ...fields } = sample.fields
+      if (sample.at > (this.state.speed?.at ?? 0)) {
+        this.change({ speed: { at: sample.at, mph: speed }, now: Date.now() })
+      }
+      if (!Object.keys(fields).length) return
+      sample = { at: sample.at, fields }
+    }
     const next = recordSample(tracker, sample, settings.mode, this.key, this.pricing())
     if (next === tracker) return
     if (settings.mode === 'live') {
@@ -156,7 +166,7 @@ export class MeterController {
     this.closeStream()
     if (this.state.settings.mode === 'live' && this.key) {
       this.updateTracker(interrupt(this.state.tracker))
-      this.change({ transport: 'idle', lastLiveReadingAt: undefined, liveFields: {}, vehicleState: undefined })
+      this.change({ transport: 'idle', speed: undefined, lastLiveReadingAt: undefined, liveFields: {}, vehicleState: undefined })
     }
   }
 
@@ -190,7 +200,7 @@ export class MeterController {
       if (session.signal.aborted) return
       if (transport !== 'connecting' && transport !== 'connected') {
         this.updateTracker(interrupt(this.state.tracker))
-        this.change({ vehicleState: undefined, lastLiveReadingAt: undefined, liveFields: {} })
+        this.change({ vehicleState: undefined, speed: undefined, lastLiveReadingAt: undefined, liveFields: {} })
       }
       this.change(transport === 'connected' ? { transport, streamMessages: 0 } : { transport })
     }, event => {
@@ -210,7 +220,7 @@ export class MeterController {
       endpoint,
       onMessage: () => this.change({ streamMessages: this.state.streamMessages + 1 }),
     }).catch(() => {
-      if (!session.signal.aborted) this.change({ transport: 'blocked', lastLiveReadingAt: undefined, liveFields: {} })
+      if (!session.signal.aborted) this.change({ transport: 'blocked', speed: undefined, lastLiveReadingAt: undefined, liveFields: {} })
     }).finally(() => {
       if (session === this.stream) this.stream = undefined
     })
@@ -237,7 +247,7 @@ export class MeterController {
     this.key = ''
     this.change({
       settings, tracker: emptyTracker(), transport: 'idle', vehicleState: undefined,
-      lastLiveReadingAt: undefined, lastSeenLiveAt: undefined, liveFields: {}, busy: true,
+      speed: undefined, lastLiveReadingAt: undefined, lastSeenLiveAt: undefined, liveFields: {}, busy: true,
     })
     const tracker = key ? this.trackerCache.get(key) ??
       await this.storage?.readTracker(key).catch(() => { this.storageFailure(); return undefined }) : undefined
@@ -293,7 +303,7 @@ export class MeterController {
     this.change({
       busy: true, settings: defaultSettings, tracker: emptyTracker(), trips: [], hasToken: false,
       remembersToken: false, transport: 'idle', vehicleState: undefined,
-      lastLiveReadingAt: undefined, lastSeenLiveAt: undefined, liveFields: {},
+      speed: undefined, lastLiveReadingAt: undefined, lastSeenLiveAt: undefined, liveFields: {},
     })
     try {
       await this.storage?.clear()

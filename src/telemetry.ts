@@ -5,7 +5,7 @@ import type { TelemetryEndpoint } from './endpoint.ts'
 const validVin = /^[A-HJ-NPR-Z0-9]{17}$/
 const gearValues: Record<string, Gear> = { ShiftStateP: 'P', ShiftStateD: 'D', ShiftStateR: 'R', ShiftStateN: 'N' }
 const numericSignals = {
-  PackVoltage: 'voltage', PackCurrent: 'current', Odometer: 'odometer', LifetimeEnergyUsed: 'used',
+  VehicleSpeed: 'speed', PackVoltage: 'voltage', PackCurrent: 'current', Odometer: 'odometer', LifetimeEnergyUsed: 'used',
   LifetimeEnergyGainedRegen: 'regen', BatteryLevel: 'soc', EnergyRemaining: 'remaining',
 } as const
 const meterFields = ['Gear', 'Odometer', 'PackCurrent', 'PackVoltage', 'LifetimeEnergyUsed',

@@ -89,6 +89,9 @@ export function Dashboard({ state, meter, openSettings, startDemo }: {
 
   const demo = settings.mode === 'demo'
   const activelyReceiving = demo || hasFreshLiveReading(state)
+  const speed = state.speed
+  const speedAvailable = speed?.mph != null && Math.abs(now - speed.at) <= 5000 &&
+    (demo || (state.online && state.transport === 'connected' && state.vehicleState !== 'offline' && state.vehicleState !== 'asleep'))
   const lastReading = demo ? tracker.lastAt : state.lastSeenLiveAt
   const power = activelyReceiving ? packPower(tracker.readings, now)?.value : undefined
   const distance = trip?.distance == null ? null : distanceIn(trip.distance, settings.units)
@@ -149,6 +152,8 @@ export function Dashboard({ state, meter, openSettings, startDemo }: {
               maximum={90} recovery value={power === undefined ? undefined : Math.max(0, -power)} />
           </div>
           <dl className="hero-detail">
+            <Metric label="Vehicle speed" value={speedAvailable && speed.mph !== null ? decimal(distanceIn(speed.mph, settings.units), 0) : '—'}
+              unit={settings.units === 'mi' ? 'mph' : 'km/h'} />
             <Metric label="Trip duration" value={elapsed === null ? '—' : duration(elapsed)} />
           </dl>
           {battery != null && <BatteryIndicator soc={battery} remaining={remaining ?? undefined} />}
