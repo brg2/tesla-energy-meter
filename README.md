@@ -1,6 +1,6 @@
 # Tesla Energy Meter
 
-A locally stored trip meter for a Tesla Model Y. The iPhone instrument-cluster dashboard shows estimated electricity cost alongside a live bidirectional power gauge, battery state-of-charge indicator, energy, distance, regeneration and a gasoline comparison. The app runs from static files on GitHub Pages. It uses React, TypeScript, Vite, browser Fetch and IndexedDB.
+A locally stored trip meter for a Tesla Model Y. The iPhone instrument-cluster dashboard shows estimated electricity cost alongside two circular power dials for discharge and recovery, battery state-of-charge indicator, energy, distance, regeneration and a gasoline comparison. The app runs from static files on GitHub Pages. It uses React, TypeScript, Vite, browser Fetch and IndexedDB.
 
 - [Open the app](https://brg2.github.io/tesla-energy-meter/)
 - [Run the browser connectivity test](https://brg2.github.io/tesla-energy-meter/connectivity.html)

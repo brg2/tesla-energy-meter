@@ -17,27 +17,41 @@ function Metric({ label, value, unit, green }: { label: string; value: ReactNode
   )
 }
 
-const GAUGE_RANGE_KW = 150
-
-function PowerGauge({ power, label }: { power: number | undefined; label: string }) {
-  const charging = power !== undefined && power < 0
-  const discharging = power !== undefined && power > 0
-  const magnitude = power === undefined ? 0 : Math.min(Math.abs(power), GAUGE_RANGE_KW) / GAUGE_RANGE_KW * 50
-  const status = charging ? 'charging' : discharging ? 'discharging' : 'idle'
+function PowerDial({ value, maximum, label, recovery = false }: {
+  value?: number; maximum: number; label: string; recovery?: boolean
+}) {
+  const fraction = value === undefined ? 0 : Math.min(1, value / maximum)
+  const angle = -130 + 260 * fraction
+  const display = value === undefined ? '—' : decimal(value, 1)
   return (
-    <div className="power-gauge" data-testid="power-gauge" role="img"
-      aria-label={power === undefined ? 'Battery power unavailable' :
-        `Battery power ${decimal(Math.abs(power), 1)} kilowatts ${status}`}>
-      <div className="gauge-track">
-        <span className="gauge-center" aria-hidden="true" />
-        {power !== undefined && magnitude > 0 &&
-          <span className={'gauge-fill ' + (charging ? 'charge' : 'discharge')}
-            style={charging ? { right: '50%', width: magnitude + '%' } : { left: '50%', width: magnitude + '%' }} />}
-      </div>
-      <div className="gauge-readout">
-        <strong>{power === undefined ? '—' : decimal(Math.abs(power), 1)}<span className="unit">kW</span></strong>
-        <span className="gauge-label">{label}</span>
-      </div>
+    <div className={recovery ? 'dial recovery' : 'dial'} role="img"
+      aria-label={label + (value === undefined ? ' unavailable' : ' ' + display + ' kW')}>
+      <svg viewBox="0 0 240 222" aria-hidden="true">
+        <g transform="translate(120 116)">
+          <circle r="113" fill="#080a0c" stroke="#2d343a" />
+          <g transform="rotate(140)" fill="none" strokeWidth="6">
+            <circle r="105" pathLength="360" stroke="#313940" strokeDasharray="260 360" />
+            <circle className="sweep" r="105" pathLength="360" stroke="currentColor"
+              strokeDasharray="260 360" strokeDashoffset={260 * (1 - fraction)} />
+          </g>
+          {Array.from({ length: 31 }, (_, index) => {
+            const major = index % 5 === 0
+            const rotation = -130 + index * 260 / 30
+            return <g key={index} transform={'rotate(' + rotation + ')'}>
+              <line y1="-98" y2={major ? -85 : -92} stroke={major ? '#eef3fa' : '#77818b'} strokeWidth={major ? 2 : 1} />
+              {major && <text transform={'translate(0 -72) rotate(' + -rotation + ')'} y="5"
+                fill="#c5cdd4" fontSize="15">{index * maximum / 30}</text>}
+            </g>
+          })}
+          {value !== undefined && <g className="needle" style={{ transform: 'rotate(' + angle + 'deg)' }}>
+            <path d="M -3 5 L 0 -99 L 3 5 Z" fill="currentColor" />
+            <circle r="8" fill="#101418" stroke="currentColor" strokeWidth="3" />
+          </g>}
+          <text y="52" fill={value ? 'currentColor' : '#e5e9ed'} fontSize="36" fontWeight="650">{display}</text>
+          <text y="73" fill="#aab4bc" fontSize="15">kW</text>
+        </g>
+      </svg>
+      <span>{label}</span>
     </div>
   )
 }
@@ -77,10 +91,6 @@ export function Dashboard({ state, meter, openSettings, startDemo }: {
   const activelyReceiving = demo || hasFreshLiveReading(state)
   const lastReading = demo ? tracker.lastAt : state.lastSeenLiveAt
   const power = activelyReceiving ? packPower(tracker.readings, now)?.value : undefined
-  const returningPower = power !== undefined && power < 0
-  const powerLabel = returningPower
-    ? (tracker.active ? 'Regenerative power' : 'Power into battery')
-    : power !== undefined && power > 0 ? 'Battery discharge' : 'Battery power'
   const distance = trip?.distance == null ? null : distanceIn(trip.distance, settings.units)
   const knownEnergy = !!trip && hasEnergy(trip)
   const net = knownEnergy ? trip.energy.used - trip.energy.regen : null
@@ -133,7 +143,11 @@ export function Dashboard({ state, meter, openSettings, startDemo }: {
             {quality.length > 0 && <span className="partial">Partial trip</span>}
             {paused && <span className="partial">Recording paused</span>}
           </p>
-          <PowerGauge power={power} label={powerLabel} />
+          <div className="power-gauge" data-testid="power-gauge">
+            <PowerDial label="Battery discharge" maximum={150} value={power === undefined ? undefined : Math.max(0, power)} />
+            <PowerDial label={tracker.active && tracker.readings.gear?.value !== 'P' ? 'Regenerative power' : 'Power into battery'}
+              maximum={90} recovery value={power === undefined ? undefined : Math.max(0, -power)} />
+          </div>
           <dl className="hero-detail">
             <Metric label="Trip duration" value={elapsed === null ? '—' : duration(elapsed)} />
           </dl>

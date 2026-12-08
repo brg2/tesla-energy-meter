@@ -108,7 +108,7 @@ nav button[aria-current] { background: var(--surface); color: #fff; }
   padding: clamp(14px, 3vw, 26px);
   border: 1px solid var(--line);
   border-radius: 20px;
-  background: linear-gradient(180deg, #14171a 0%, #0c0e10 100%);
+  background: #000;
   display: grid;
   gap: clamp(14px, 3vw, 22px);
 }
@@ -136,40 +136,20 @@ nav button[aria-current] { background: var(--surface); color: #fff; }
 .hero-detail { display: grid; grid-template-columns: repeat(2, 1fr); margin-top: 14px; border-top: 1px solid var(--line); }
 .hero-detail .metric { padding: 10px 4px 6px 0; border-bottom: none; }
 .demo-action { margin-top: 3px; }
-.power-gauge { margin-top: 16px; display: grid; gap: 7px; }
-.gauge-track {
-  position: relative;
-  height: 12px;
-  border-radius: 6px;
-  background: #1d2124;
-  overflow: hidden;
+.power-gauge {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin: 14px -10px 0;
 }
-.gauge-center {
-  position: absolute;
-  left: 50%;
-  top: 0;
-  bottom: 0;
-  width: 2px;
-  margin-left: -1px;
-  background: #4a504b;
-}
-.gauge-fill {
-  position: absolute;
-  top: 2px;
-  bottom: 2px;
-  border-radius: 4px;
-  transition: width .3s ease, background-color .3s ease;
-}
-.gauge-fill.charge { background: var(--green); }
-.gauge-fill.discharge { background: var(--amber); }
-.gauge-readout { display: flex; align-items: baseline; gap: 8px; }
-.gauge-readout strong {
-  font-size: clamp(20px, 5.5vw, 30px);
-  font-weight: 640;
-  letter-spacing: -.03em;
-  font-variant-numeric: tabular-nums;
-}
-.gauge-label { color: var(--secondary); font-size: .78rem; }
+.dial { color: #81caff; text-align: center; }
+.dial.recovery { color: var(--green); }
+.dial svg { display: block; width: 100%; text-anchor: middle; font-variant-numeric: tabular-nums; }
+.dial span { font-size: clamp(11px, 2.8vw, 14px); font-weight: 600; }
+.needle { transition: transform .38s ease-out; }
+.sweep { transition: stroke-dashoffset .38s ease-out; }
+.hero { text-align: center; }
+.hero-note, .hero-detail dd { justify-content: center; }
+.hero-detail { grid-template-columns: 1fr; }
 .battery { margin-top: 14px; display: flex; align-items: center; gap: 10px; }
 .battery-bar {
   position: relative;
