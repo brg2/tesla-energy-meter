@@ -202,7 +202,8 @@ test.describe('teslemetry fixtures', () => {
     await expect(page.getByTestId('trip-cost')).toHaveText('$0.03')
     await page.clock.runFor(1000)
     await send({ vin, data: { Gear: 'ShiftStateP', BatteryLevel: 83 } })
-    await expect(page.getByRole('img', { name: 'Power into battery 36.0 kW' })).toBeVisible()
+    // The single bidirectional dial keeps its label while the session is active in Park.
+    await expect(page.getByRole('img', { name: 'Regenerative power 36.0 kW' })).toBeVisible()
     // Send a driving sample to confirm the session survived the P
     await page.clock.runFor(1000)
     await send({ vin, data: { PackCurrent: -90, PackVoltage: 400 } })

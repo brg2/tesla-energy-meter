@@ -17,14 +17,16 @@ function Metric({ label, value, unit, green }: { label: string; value: ReactNode
   )
 }
 
-function PowerDial({ value, maximum, label, recovery = false }: {
-  value?: number; maximum: number; label: string; recovery?: boolean
-}) {
-  const fraction = value === undefined ? 0 : Math.min(1, value / maximum)
-  const angle = -120 + 240 * fraction
-  const display = value === undefined ? '—' : decimal(value, 1)
+const DIAL_MAX_KW = 150
+
+function PowerDial({ value, label }: { value?: number; label: string }) {
+  // Bidirectional dial: needle rests at top-center (0), swings right for discharge, left for charge.
+  const clamped = value === undefined ? 0 : Math.max(-DIAL_MAX_KW, Math.min(DIAL_MAX_KW, value))
+  const angle = clamped / DIAL_MAX_KW * 120
+  const display = value === undefined ? '—' : decimal(Math.abs(value), 1)
+  const charging = value !== undefined && value < 0
   return (
-    <div className={recovery ? 'dial recovery' : 'dial'} role="img"
+    <div className={'dial' + (charging ? ' recovery' : '')} role="img" data-testid="power-dial"
       aria-label={label + (value === undefined ? ' unavailable' : ' ' + display + ' kW')}>
       <svg viewBox="0 0 240 222" aria-hidden="true">
         <g transform="translate(120 116)">
@@ -32,19 +34,20 @@ function PowerDial({ value, maximum, label, recovery = false }: {
           <g transform="rotate(150)" fill="none" strokeWidth="6">
             <circle r="105" pathLength="360" stroke="#313940" strokeDasharray="240 360" />
             <circle className="sweep" r="105" pathLength="360" stroke="currentColor"
-              strokeDasharray="240 360" strokeDashoffset={240 * (1 - fraction)} />
+              strokeDasharray="240 360" strokeDashoffset={240 * (1 - Math.abs(clamped) / DIAL_MAX_KW)} />
           </g>
           {value !== undefined && <g className="needle" style={{ transform: 'rotate(' + angle + 'deg)' }}>
             <path d="M -3 5 L 0 -99 L 3 5 Z" fill="currentColor" />
             <circle r="8" fill="#101418" stroke="currentColor" strokeWidth="3" />
           </g>}
-          {Array.from({ length: 31 }, (_, index) => {
-            const major = index % 5 === 0
-            const rotation = -120 + index * 240 / 30
+          {Array.from({ length: 25 }, (_, index) => {
+            const major = index % 4 === 0
+            const rotation = -120 + index * 240 / 24
+            const kw = Math.abs(index - 12) * DIAL_MAX_KW / 12
             return <g key={index} transform={'rotate(' + rotation + ')'}>
               <line y1="-98" y2={major ? -85 : -92} stroke={major ? '#eef3fa' : '#77818b'} strokeWidth={major ? 2 : 1} />
               {major && <text transform={'translate(0 -72) rotate(' + -rotation + ')'} y="5"
-                paintOrder="stroke" stroke="#080a0c" strokeWidth="4" fill="#c5cdd4" fontSize="15">{index * maximum / 30}</text>}
+                paintOrder="stroke" stroke="#080a0c" strokeWidth="4" fill="#c5cdd4" fontSize="15">{kw}</text>}
             </g>
           })}
           <text y="52" fill={value ? 'currentColor' : '#e5e9ed'} fontSize={display.length > 4 ? 30 : 36} fontWeight="650">{display}</text>
@@ -147,9 +150,8 @@ export function Dashboard({ state, meter, openSettings, startDemo }: {
             {paused && <span className="partial">Recording paused</span>}
           </p>
           <div className="power-gauge" data-testid="power-gauge">
-            <PowerDial label="Battery discharge" maximum={150} value={power === undefined ? undefined : Math.max(0, power)} />
-            <PowerDial label={tracker.active && tracker.readings.gear?.value !== 'P' ? 'Regenerative power' : 'Power into battery'}
-              maximum={90} recovery value={power === undefined ? undefined : Math.max(0, -power)} />
+            <PowerDial value={power} label={power === undefined ? 'Battery power' :
+              power < 0 ? (tracker.active ? 'Regenerative power' : 'Power into battery') : 'Battery discharge'} />
           </div>
           <dl className="hero-detail">
             <Metric label="Vehicle speed" value={speedAvailable && speed.mph !== null ? decimal(distanceIn(speed.mph, settings.units), 0) : '—'}

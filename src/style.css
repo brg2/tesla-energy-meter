@@ -138,10 +138,11 @@ nav button[aria-current] { background: var(--surface); color: #fff; }
 .demo-action { margin-top: 3px; }
 .power-gauge {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: center;
   margin: 14px -10px 0;
 }
-.dial { color: #81caff; text-align: center; }
+.dial { color: #81caff; text-align: center; max-width: 340px; }
 .dial.recovery { color: var(--green); }
 .dial svg { display: block; width: 100%; text-anchor: middle; font-variant-numeric: tabular-nums; }
 .dial span { font-size: clamp(11px, 2.8vw, 14px); font-weight: 600; }
